@@ -6,7 +6,7 @@ resolution = true
 skip-lint = false
 
 [programs.localnet]
-causeway = "Cau5ewayProg111111111111111111111111111111"
+causeway = "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi"
 
 [registry]
 url = "https://api.apr.dev"

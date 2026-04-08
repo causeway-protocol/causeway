@@ -1,0 +1,23 @@
+[package]
+name = "causeway"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Causeway protocol — Solana program"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "causeway"
+
+[features]
+default = []
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+cpi = ["no-entrypoint"]
+idl-build = ["anchor-lang/idl-build"]
+
+[dependencies]
+anchor-lang = { workspace = true }
