@@ -5,6 +5,7 @@
 
 use anchor_lang::prelude::*;
 
+use crate::events::ProtocolConfigInitialized;
 use crate::state::{ProtocolConfig, PROTOCOL_CONFIG_SEED};
 
 #[derive(Accounts)]
@@ -38,5 +39,13 @@ pub fn handler(
     cfg.upgrade_authority = upgrade_authority;
     cfg.emergency_pause_authority = emergency_pause_authority;
     cfg.created_at = Clock::get()?.unix_timestamp;
+
+    emit!(ProtocolConfigInitialized {
+        governance_authority,
+        upgrade_authority,
+        emergency_pause_authority,
+        created_at: cfg.created_at,
+    });
+
     Ok(())
 }
