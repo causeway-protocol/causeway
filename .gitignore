@@ -1,0 +1,46 @@
+# Rust / Cargo
+target/
+**/*.rs.bk
+Cargo.lock
+
+# Anchor
+.anchor/
+test-ledger/
+.crates/
+
+# Node / pnpm
+node_modules/
+.next/
+dist/
+build/
+*.tsbuildinfo
+.pnpm-store/
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store
+*.swp
+*.swo
+
+# Secrets / key material
+*.key
+*.keypair.json
+!programs/**/keypair.json
+.env
+.env.*
+!.env.example
+
+# Local databases / runtime state
+*.db
+*.sqlite
+*.sqlite3
+operator-data/
+coordinator-data/
+
+# Planning, design notes, scratch — never tracked
+docs/
+
+# Logs
+*.log
+logs/
