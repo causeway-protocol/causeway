@@ -6,7 +6,7 @@ use anchor_lang::prelude::*;
 
 /// Asset identifier. Discriminant byte is used in PDA seeds and the canonical
 /// derivation-path tweak (spec §6.2, §7.1).
-#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(AnchorSerialize, AnchorDeserialize, InitSpace, Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
 pub enum AssetId {
     Btc = 0,
@@ -23,7 +23,7 @@ impl AssetId {
 
 /// Vault lifecycle status. Transitions are enforced by `pause_vault`,
 /// `unpause_vault`, `begin_rotation`, and `finalize_rotation` (spec §7.6).
-#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(AnchorSerialize, AnchorDeserialize, InitSpace, Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
 pub enum VaultStatus {
     Active = 0,
@@ -33,7 +33,7 @@ pub enum VaultStatus {
 
 /// Off-chain derivation mode (spec §6.3). BTC is locked to `PathAStateless`;
 /// ECDSA assets pick A/B/C at the M1.1 gate.
-#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(AnchorSerialize, AnchorDeserialize, InitSpace, Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
 pub enum DerivationMode {
     /// Path A — single library tweak; works for FROST and (pending audit) CGGMP21.
@@ -46,7 +46,7 @@ pub enum DerivationMode {
 
 /// Why a vault is in `Paused` state. `RotationFinalized` is permanent; the
 /// other two reasons can be lifted via `unpause_vault` (spec §7.6).
-#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(AnchorSerialize, AnchorDeserialize, InitSpace, Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
 pub enum PauseReason {
     EmergencyPause = 0,
