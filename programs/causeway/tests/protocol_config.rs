@@ -32,3 +32,17 @@ fn protocol_config_init_space_covers_all_fields() {
     // bump (1) + 3 pubkeys (96) + i64 (8) = 105
     assert_eq!(ProtocolConfig::INIT_SPACE, 1 + 32 * 3 + 8);
 }
+
+/// Re-deriving the singleton PDA with the canonical seed always yields the
+/// same address. This is the property that makes a second
+/// `initialize_protocol_config` collide with the existing account and fail
+/// the `init` constraint at runtime — `ProtocolConfigAlreadyInitialized` is
+/// the symptom, this determinism is the cause.
+#[test]
+fn protocol_config_pda_is_deterministic_so_double_init_collides() {
+    let program_id = causeway::ID;
+    let (first, first_bump) = Pubkey::find_program_address(&[PROTOCOL_CONFIG_SEED], &program_id);
+    let (second, second_bump) = Pubkey::find_program_address(&[PROTOCOL_CONFIG_SEED], &program_id);
+    assert_eq!(first, second);
+    assert_eq!(first_bump, second_bump);
+}
