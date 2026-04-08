@@ -30,3 +30,26 @@ pub enum VaultStatus {
     Rotating = 1,
     Paused = 2,
 }
+
+/// Off-chain derivation mode (spec §6.3). BTC is locked to `PathAStateless`;
+/// ECDSA assets pick A/B/C at the M1.1 gate.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum DerivationMode {
+    /// Path A — single library tweak; works for FROST and (pending audit) CGGMP21.
+    PathAStateless = 0,
+    /// Path B — per-(tenant, derivation-path) DKG recorded in `DerivedKeyRegistry`.
+    PathBPerPathRegistry = 1,
+    /// Path C — per-tenant DKG; one registered key per tenant.
+    PathCPerTenantRegistry = 2,
+}
+
+/// Why a vault is in `Paused` state. `RotationFinalized` is permanent; the
+/// other two reasons can be lifted via `unpause_vault` (spec §7.6).
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum PauseReason {
+    EmergencyPause = 0,
+    GovernanceHalt = 1,
+    RotationFinalized = 2,
+}
