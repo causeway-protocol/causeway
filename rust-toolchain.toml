@@ -1,4 +1,5 @@
 [toolchain]
 channel = "1.75.0"
 components = ["rustfmt", "clippy"]
+targets = ["bpfel-unknown-unknown"]
 profile = "minimal"
