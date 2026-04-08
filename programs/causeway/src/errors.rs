@@ -1,0 +1,34 @@
+//! Causeway program error codes.
+//!
+//! Every rejection path in an instruction must surface a named variant here;
+//! raw `require!` without a custom error is forbidden by the program's
+//! coding standards (see ticket CWY-001 notes).
+
+use anchor_lang::prelude::*;
+
+#[error_code]
+pub enum CausewayError {
+    // ---- ProtocolConfig (CWY-001) ----
+    #[msg("ProtocolConfig has already been initialized")]
+    ProtocolConfigAlreadyInitialized,
+    #[msg("Caller is not the recorded governance authority")]
+    UnauthorizedGovernanceSigner,
+    #[msg("Caller is not the recorded emergency-pause authority")]
+    UnauthorizedPauseSigner,
+    #[msg("Caller is not the recorded upgrade authority")]
+    UnauthorizedUpgradeSigner,
+
+    // ---- Vault initialization (CWY-001 / I9) ----
+    #[msg("Operator pubkeys must be pairwise distinct")]
+    OperatorPubkeyDuplicate,
+    #[msg("Threshold parameters violate the M1 freeze (k_sig=3, n_op=5)")]
+    InvalidThresholdParameters,
+    #[msg("Threshold pubkey must be a valid 33-byte compressed secp256k1 point")]
+    InvalidThresholdPubkey,
+    #[msg("BTC vaults must use PathAStateless derivation mode")]
+    BtcRequiresPathA,
+    #[msg("Prior-epoch vault account is required for epoch >= 2")]
+    PriorEpochVaultMissing,
+    #[msg("Prior-epoch vault must be Paused before initializing the next epoch")]
+    PriorEpochVaultNotPaused,
+}
