@@ -6,14 +6,14 @@
 use anchor_lang::prelude::*;
 
 use crate::events::ProtocolConfigInitialized;
-use crate::state::{ProtocolConfig, PROTOCOL_CONFIG_SEED};
+use crate::state::{ProtocolConfig, PROTOCOL_CONFIG_LEN, PROTOCOL_CONFIG_SEED};
 
 #[derive(Accounts)]
 pub struct InitializeProtocolConfig<'info> {
     #[account(
         init,
         payer = payer,
-        space = 8 + ProtocolConfig::INIT_SPACE,
+        space = PROTOCOL_CONFIG_LEN,
         seeds = [PROTOCOL_CONFIG_SEED],
         bump,
     )]
