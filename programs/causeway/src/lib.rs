@@ -13,6 +13,10 @@ use instructions::*;
 
 declare_id!("4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi");
 
+/// M1 freeze: every vault is exactly 3-of-5. Loosened in M5+ (spec §5.3).
+pub const M1_K_SIG: u8 = 3;
+pub const M1_N_OP: u8 = 5;
+
 #[program]
 pub mod causeway {
     use super::*;

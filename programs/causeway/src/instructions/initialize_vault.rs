@@ -14,6 +14,7 @@ use crate::errors::CausewayError;
 use crate::state::{
     AssetId, DerivationMode, ProtocolConfig, Vault, PROTOCOL_CONFIG_SEED, VAULT_LEN, VAULT_SEED,
 };
+use crate::{M1_K_SIG, M1_N_OP};
 
 #[derive(Accounts)]
 #[instruction(asset: AssetId, epoch: u32)]
@@ -50,10 +51,14 @@ pub fn handler(
     epoch: u32,
     _threshold_pubkey: [u8; 33],
     operator_set: [Pubkey; 5],
-    _k_sig: u8,
-    _n_op: u8,
+    k_sig: u8,
+    n_op: u8,
     derivation_mode: DerivationMode,
 ) -> Result<()> {
+    require!(
+        k_sig == M1_K_SIG && n_op == M1_N_OP,
+        CausewayError::InvalidThresholdParameters
+    );
     require!(
         all_pairwise_distinct(&operator_set),
         CausewayError::OperatorPubkeyDuplicate
@@ -64,6 +69,8 @@ pub fn handler(
     vault.asset = asset;
     vault.epoch = epoch;
     vault.operator_set = operator_set;
+    vault.k_sig = k_sig;
+    vault.n_op = n_op;
     vault.derivation_mode = derivation_mode;
     vault.created_at = Clock::get()?.unix_timestamp;
     Ok(())
