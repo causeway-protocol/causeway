@@ -10,6 +10,7 @@
 
 use anchor_lang::prelude::*;
 
+use crate::errors::CausewayError;
 use crate::state::{
     AssetId, DerivationMode, ProtocolConfig, Vault, PROTOCOL_CONFIG_SEED, VAULT_LEN, VAULT_SEED,
 };
@@ -48,19 +49,34 @@ pub fn handler(
     asset: AssetId,
     epoch: u32,
     _threshold_pubkey: [u8; 33],
-    _operator_set: [Pubkey; 5],
+    operator_set: [Pubkey; 5],
     _k_sig: u8,
     _n_op: u8,
     derivation_mode: DerivationMode,
 ) -> Result<()> {
-    // Validations land in subsequent commits. For now: stamp the trivially
-    // derivable fields so the account exists in a coherent state during the
-    // incremental build-out.
+    require!(
+        all_pairwise_distinct(&operator_set),
+        CausewayError::OperatorPubkeyDuplicate
+    );
+
     let vault = &mut ctx.accounts.vault;
     vault.bump = ctx.bumps.vault;
     vault.asset = asset;
     vault.epoch = epoch;
+    vault.operator_set = operator_set;
     vault.derivation_mode = derivation_mode;
     vault.created_at = Clock::get()?.unix_timestamp;
     Ok(())
+}
+
+/// O(n²) check is fine for n=5 and avoids any allocation on-chain.
+fn all_pairwise_distinct(set: &[Pubkey; 5]) -> bool {
+    for i in 0..set.len() {
+        for j in (i + 1)..set.len() {
+            if set[i] == set[j] {
+                return false;
+            }
+        }
+    }
+    true
 }
