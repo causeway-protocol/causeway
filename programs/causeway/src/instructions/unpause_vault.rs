@@ -47,6 +47,7 @@ pub fn handler(ctx: Context<UnpauseVault>) -> Result<()> {
     require_emergency_pause(&ctx.accounts.protocol_config, &ctx.accounts.emergency_pause_authority)?;
     validate_unpause(ctx.accounts.vault.status, ctx.accounts.vault.paused_reason)?;
 
+    let unpaused_slot = Clock::get()?.slot;
     let vault_pda = ctx.accounts.vault.key();
     let vault = &mut ctx.accounts.vault;
     vault.status = VaultStatus::Active;
@@ -54,7 +55,7 @@ pub fn handler(ctx: Context<UnpauseVault>) -> Result<()> {
 
     emit!(VaultUnpaused {
         vault: vault_pda,
-        unpaused_slot: Clock::get()?.slot,
+        unpaused_slot,
     });
 
     Ok(())

@@ -45,6 +45,10 @@ pub fn handler(ctx: Context<PauseVault>, reason: PauseReason) -> Result<()> {
     require_emergency_pause(&ctx.accounts.protocol_config, &ctx.accounts.emergency_pause_authority)?;
     validate_pause(reason, ctx.accounts.vault.status)?;
 
+    // Capture the slot before any state mutation so the emitted event
+    // describes the slot at which the pause took effect, not whatever the
+    // sysvar happens to read after subsequent borrows.
+    let paused_slot = Clock::get()?.slot;
     let vault_pda = ctx.accounts.vault.key();
     let vault = &mut ctx.accounts.vault;
     vault.status = VaultStatus::Paused;
@@ -53,7 +57,7 @@ pub fn handler(ctx: Context<PauseVault>, reason: PauseReason) -> Result<()> {
     emit!(VaultPaused {
         vault: vault_pda,
         paused_reason: reason,
-        paused_slot: Clock::get()?.slot,
+        paused_slot,
     });
 
     Ok(())
