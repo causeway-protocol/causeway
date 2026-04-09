@@ -30,4 +30,26 @@ pub mod causeway {
             emergency_pause_authority,
         )
     }
+
+    pub fn initialize_vault(
+        ctx: Context<InitializeVault>,
+        asset: state::AssetId,
+        epoch: u32,
+        threshold_pubkey: [u8; 33],
+        operator_set: [Pubkey; 5],
+        k_sig: u8,
+        n_op: u8,
+        derivation_mode: state::DerivationMode,
+    ) -> Result<()> {
+        instructions::initialize_vault::handler(
+            ctx,
+            asset,
+            epoch,
+            threshold_pubkey,
+            operator_set,
+            k_sig,
+            n_op,
+            derivation_mode,
+        )
+    }
 }
