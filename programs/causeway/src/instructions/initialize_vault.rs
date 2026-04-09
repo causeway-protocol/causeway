@@ -11,6 +11,7 @@
 use anchor_lang::prelude::*;
 
 use crate::errors::CausewayError;
+use crate::events::VaultInitialized;
 use crate::sig_verification::is_valid_compressed_secp256k1;
 use crate::state::{
     AssetId, DerivationMode, PauseReason, ProtocolConfig, Vault, VaultStatus,
@@ -147,6 +148,7 @@ pub fn handler(
         prior_snapshot.as_ref(),
     )?;
 
+    let vault_pda = ctx.accounts.vault.key();
     let vault = &mut ctx.accounts.vault;
     vault.bump = ctx.bumps.vault;
     vault.asset = asset;
@@ -156,7 +158,21 @@ pub fn handler(
     vault.k_sig = k_sig;
     vault.n_op = n_op;
     vault.derivation_mode = derivation_mode;
+    vault.status = crate::state::VaultStatus::Active;
+    vault.paused_reason = None;
+    vault.rotation_drain_commit = None;
     vault.created_at = Clock::get()?.unix_timestamp;
+
+    emit!(VaultInitialized {
+        vault: vault_pda,
+        asset,
+        epoch,
+        threshold_pubkey,
+        operator_set,
+        derivation_mode,
+        created_at: vault.created_at,
+    });
+
     Ok(())
 }
 

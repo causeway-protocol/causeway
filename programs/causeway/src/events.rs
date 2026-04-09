@@ -5,10 +5,55 @@
 
 use anchor_lang::prelude::*;
 
+use crate::state::{AssetId, DerivationMode, PauseReason};
+
 #[event]
 pub struct ProtocolConfigInitialized {
     pub governance_authority: Pubkey,
     pub upgrade_authority: Pubkey,
     pub emergency_pause_authority: Pubkey,
     pub created_at: i64,
+}
+
+#[event]
+pub struct VaultInitialized {
+    pub vault: Pubkey,
+    pub asset: AssetId,
+    pub epoch: u32,
+    pub threshold_pubkey: [u8; 33],
+    pub operator_set: [Pubkey; 5],
+    pub derivation_mode: DerivationMode,
+    pub created_at: i64,
+}
+
+#[event]
+pub struct VaultPaused {
+    pub vault: Pubkey,
+    pub paused_reason: PauseReason,
+    pub paused_slot: u64,
+}
+
+#[event]
+pub struct VaultUnpaused {
+    pub vault: Pubkey,
+    pub unpaused_slot: u64,
+}
+
+#[event]
+pub struct RotationBegun {
+    pub vault: Pubkey,
+    pub asset: AssetId,
+    pub epoch: u32,
+    pub next_epoch: u32,
+    pub destination_address_hash: [u8; 32],
+    pub rotation_drain_authority: Pubkey,
+    pub begun_slot: u64,
+}
+
+#[event]
+pub struct RotationFinalized {
+    pub vault: Pubkey,
+    pub asset: AssetId,
+    pub epoch: u32,
+    pub finalized_slot: u64,
 }
