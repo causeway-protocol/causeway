@@ -26,24 +26,29 @@ pub struct UnpauseVault<'info> {
     pub emergency_pause_authority: Signer<'info>,
 }
 
+/// Pure-logic predicate for `unpause_vault`.
+pub fn validate_unpause(
+    current_status: VaultStatus,
+    paused_reason: Option<PauseReason>,
+) -> Result<()> {
+    require!(
+        current_status == VaultStatus::Paused,
+        CausewayError::VaultNotPaused
+    );
+    match paused_reason {
+        Some(PauseReason::EmergencyPause) | Some(PauseReason::GovernanceHalt) => Ok(()),
+        Some(PauseReason::RotationFinalized) => err!(CausewayError::VaultPermanentlyRetired),
+        None => err!(CausewayError::VaultNotPaused),
+    }
+}
+
 pub fn handler(ctx: Context<UnpauseVault>) -> Result<()> {
     require_keys_eq!(
         ctx.accounts.emergency_pause_authority.key(),
         ctx.accounts.protocol_config.emergency_pause_authority,
         CausewayError::UnauthorizedPauseSigner,
     );
-    require!(
-        ctx.accounts.vault.status == VaultStatus::Paused,
-        CausewayError::VaultNotPaused
-    );
-
-    match ctx.accounts.vault.paused_reason {
-        Some(PauseReason::EmergencyPause) | Some(PauseReason::GovernanceHalt) => {}
-        Some(PauseReason::RotationFinalized) => {
-            return err!(CausewayError::VaultPermanentlyRetired);
-        }
-        None => return err!(CausewayError::VaultNotPaused),
-    }
+    validate_unpause(ctx.accounts.vault.status, ctx.accounts.vault.paused_reason)?;
 
     let vault_pda = ctx.accounts.vault.key();
     let vault = &mut ctx.accounts.vault;

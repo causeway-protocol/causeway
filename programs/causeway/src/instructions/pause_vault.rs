@@ -26,20 +26,27 @@ pub struct PauseVault<'info> {
     pub emergency_pause_authority: Signer<'info>,
 }
 
+/// Pure-logic predicate for `pause_vault`. Same code path as the on-chain
+/// handler so unit tests don't need a validator.
+pub fn validate_pause(reason: PauseReason, current_status: VaultStatus) -> Result<()> {
+    require!(
+        matches!(reason, PauseReason::EmergencyPause | PauseReason::GovernanceHalt),
+        CausewayError::InvalidPauseReason
+    );
+    require!(
+        current_status == VaultStatus::Active,
+        CausewayError::VaultNotActive
+    );
+    Ok(())
+}
+
 pub fn handler(ctx: Context<PauseVault>, reason: PauseReason) -> Result<()> {
     require_keys_eq!(
         ctx.accounts.emergency_pause_authority.key(),
         ctx.accounts.protocol_config.emergency_pause_authority,
         CausewayError::UnauthorizedPauseSigner,
     );
-    require!(
-        matches!(reason, PauseReason::EmergencyPause | PauseReason::GovernanceHalt),
-        CausewayError::InvalidPauseReason
-    );
-    require!(
-        ctx.accounts.vault.status == VaultStatus::Active,
-        CausewayError::VaultNotActive
-    );
+    validate_pause(reason, ctx.accounts.vault.status)?;
 
     let vault_pda = ctx.accounts.vault.key();
     let vault = &mut ctx.accounts.vault;
