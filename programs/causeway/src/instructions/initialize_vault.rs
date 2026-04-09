@@ -13,7 +13,8 @@ use anchor_lang::prelude::*;
 use crate::errors::CausewayError;
 use crate::sig_verification::is_valid_compressed_secp256k1;
 use crate::state::{
-    AssetId, DerivationMode, ProtocolConfig, Vault, PROTOCOL_CONFIG_SEED, VAULT_LEN, VAULT_SEED,
+    AssetId, DerivationMode, PauseReason, ProtocolConfig, Vault, VaultStatus,
+    PROTOCOL_CONFIG_SEED, VAULT_LEN, VAULT_SEED,
 };
 use crate::{M1_K_SIG, M1_N_OP};
 
@@ -34,6 +35,12 @@ pub struct InitializeVault<'info> {
         bump,
     )]
     pub vault: Account<'info, Vault>,
+
+    /// For `epoch >= 2`: the `(asset, epoch - 1)` Vault. Verified inside the
+    /// handler against I9 (must be Paused). For `epoch == 1` this account is
+    /// unused; callers may pass any account that deserialises as a Vault but
+    /// the handler skips reading it.
+    pub prior_vault: Option<Account<'info, Vault>>,
 
     /// Governance authority — must match `protocol_config.governance_authority`.
     /// Verified inside the handler so we surface a named error rather than
@@ -56,6 +63,11 @@ pub fn handler(
     n_op: u8,
     derivation_mode: DerivationMode,
 ) -> Result<()> {
+    require_keys_eq!(
+        ctx.accounts.governance_authority.key(),
+        ctx.accounts.protocol_config.governance_authority,
+        CausewayError::UnauthorizedGovernanceSigner,
+    );
     require!(
         k_sig == M1_K_SIG && n_op == M1_N_OP,
         CausewayError::InvalidThresholdParameters
@@ -72,6 +84,27 @@ pub fn handler(
         require!(
             derivation_mode == DerivationMode::PathAStateless,
             CausewayError::BtcRequiresPathA
+        );
+    }
+    if epoch >= 2 {
+        let prior = ctx
+            .accounts
+            .prior_vault
+            .as_ref()
+            .ok_or(CausewayError::PriorEpochVaultMissing)?;
+        require!(
+            prior.asset == asset && prior.epoch == epoch - 1,
+            CausewayError::PriorEpochVaultMissing
+        );
+        require!(
+            prior.status == VaultStatus::Paused,
+            CausewayError::PriorEpochVaultNotPaused
+        );
+        // The previous vault must have been retired-by-rotation specifically;
+        // an emergency-pause does not authorise spinning a fresh epoch.
+        require!(
+            prior.paused_reason == Some(PauseReason::RotationFinalized),
+            CausewayError::PriorEpochVaultNotPaused
         );
     }
 
