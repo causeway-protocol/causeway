@@ -1,0 +1,32 @@
+.PHONY: help check test build idl fmt clippy clean
+
+help:
+	@echo "Causeway development targets:"
+	@echo "  make check    fast type-check across all workspace crates"
+	@echo "  make test     run all unit + integration tests (no validator required)"
+	@echo "  make build    full anchor BPF build (requires solana CLI on PATH)"
+	@echo "  make idl      regenerate Anchor IDL JSON for the causeway program"
+	@echo "  make fmt      run rustfmt"
+	@echo "  make clippy   run clippy with -D warnings"
+	@echo "  make clean    cargo clean + drop target/"
+
+check:
+	cargo check --workspace --all-targets
+
+test:
+	cargo test --workspace
+
+build:
+	anchor build
+
+idl:
+	anchor idl build --out target/idl/causeway.json
+
+fmt:
+	cargo fmt --all
+
+clippy:
+	cargo clippy --workspace --all-targets -- -D warnings
+
+clean:
+	cargo clean
