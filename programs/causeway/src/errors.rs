@@ -31,4 +31,14 @@ pub enum CausewayError {
     PriorEpochVaultMissing,
     #[msg("Prior-epoch vault must be Paused before initializing the next epoch")]
     PriorEpochVaultNotPaused,
+
+    // ---- Pause / unpause (CWY-006) ----
+    #[msg("Vault must be Active to pause via this instruction")]
+    VaultNotActive,
+    #[msg("Pause reason must be EmergencyPause or GovernanceHalt")]
+    InvalidPauseReason,
+    #[msg("Vault is not currently paused")]
+    VaultNotPaused,
+    #[msg("Vault has been permanently retired by rotation and cannot be unpaused")]
+    VaultPermanentlyRetired,
 }

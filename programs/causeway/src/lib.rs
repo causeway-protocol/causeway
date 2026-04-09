@@ -57,4 +57,8 @@ pub mod causeway {
             derivation_mode,
         )
     }
+
+    pub fn pause_vault(ctx: Context<PauseVault>, reason: state::PauseReason) -> Result<()> {
+        instructions::pause_vault::handler(ctx, reason)
+    }
 }
