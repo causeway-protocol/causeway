@@ -10,6 +10,7 @@
 
 use anchor_lang::prelude::*;
 
+use crate::auth::require_governance;
 use crate::errors::CausewayError;
 use crate::events::VaultInitialized;
 use crate::sig_verification::is_valid_compressed_secp256k1;
@@ -124,11 +125,7 @@ pub fn handler(
     n_op: u8,
     derivation_mode: DerivationMode,
 ) -> Result<()> {
-    require_keys_eq!(
-        ctx.accounts.governance_authority.key(),
-        ctx.accounts.protocol_config.governance_authority,
-        CausewayError::UnauthorizedGovernanceSigner,
-    );
+    require_governance(&ctx.accounts.protocol_config, &ctx.accounts.governance_authority)?;
 
     let prior_snapshot = ctx.accounts.prior_vault.as_ref().map(|v| PriorVaultSnapshot {
         asset: v.asset,

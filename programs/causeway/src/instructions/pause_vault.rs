@@ -6,6 +6,7 @@
 
 use anchor_lang::prelude::*;
 
+use crate::auth::require_emergency_pause;
 use crate::errors::CausewayError;
 use crate::events::VaultPaused;
 use crate::state::{
@@ -41,11 +42,7 @@ pub fn validate_pause(reason: PauseReason, current_status: VaultStatus) -> Resul
 }
 
 pub fn handler(ctx: Context<PauseVault>, reason: PauseReason) -> Result<()> {
-    require_keys_eq!(
-        ctx.accounts.emergency_pause_authority.key(),
-        ctx.accounts.protocol_config.emergency_pause_authority,
-        CausewayError::UnauthorizedPauseSigner,
-    );
+    require_emergency_pause(&ctx.accounts.protocol_config, &ctx.accounts.emergency_pause_authority)?;
     validate_pause(reason, ctx.accounts.vault.status)?;
 
     let vault_pda = ctx.accounts.vault.key();
