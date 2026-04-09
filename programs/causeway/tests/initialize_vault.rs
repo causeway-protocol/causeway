@@ -212,3 +212,108 @@ fn t_001_d_uncompressed_pubkey_rejected() {
         "T-001-D: uncompressed pubkey",
     );
 }
+
+const E_BTC_REQUIRES_PATH_A: u32 = ERR_BASE + 7;
+const E_PRIOR_EPOCH_VAULT_MISSING: u32 = ERR_BASE + 8;
+const E_PRIOR_EPOCH_VAULT_NOT_PAUSED: u32 = ERR_BASE + 9;
+
+#[test]
+fn t_001_e_epoch_two_with_no_prior_vault_rejected() {
+    assert_rejects(
+        AssetId::Btc,
+        2,
+        &good_pubkey(),
+        &distinct_operators(),
+        3,
+        5,
+        DerivationMode::PathAStateless,
+        None,
+        E_PRIOR_EPOCH_VAULT_MISSING,
+        "T-001-E: epoch=2 with no prior vault",
+    );
+}
+
+#[test]
+fn t_001_f_epoch_two_with_active_prior_vault_rejected() {
+    let prior = PriorVaultSnapshot {
+        asset: AssetId::Btc,
+        epoch: 1,
+        status: VaultStatus::Active,
+        paused_reason: None,
+    };
+    assert_rejects(
+        AssetId::Btc,
+        2,
+        &good_pubkey(),
+        &distinct_operators(),
+        3,
+        5,
+        DerivationMode::PathAStateless,
+        Some(&prior),
+        E_PRIOR_EPOCH_VAULT_NOT_PAUSED,
+        "T-001-F: epoch=2 with prior status=Active",
+    );
+}
+
+#[test]
+fn t_001_g_btc_with_path_b_rejected() {
+    assert_rejects(
+        AssetId::Btc,
+        1,
+        &good_pubkey(),
+        &distinct_operators(),
+        3,
+        5,
+        DerivationMode::PathBPerPathRegistry,
+        None,
+        E_BTC_REQUIRES_PATH_A,
+        "T-001-G: BTC with Path B",
+    );
+}
+
+#[test]
+fn epoch_two_with_emergency_paused_predecessor_rejected() {
+    // Edge case: a vault that was emergency-paused (rather than
+    // rotation-finalized) is NOT a valid predecessor — emergency pauses can
+    // be lifted, so spinning a fresh epoch on top would orphan funds.
+    let prior = PriorVaultSnapshot {
+        asset: AssetId::Btc,
+        epoch: 1,
+        status: VaultStatus::Paused,
+        paused_reason: Some(PauseReason::EmergencyPause),
+    };
+    assert_rejects(
+        AssetId::Btc,
+        2,
+        &good_pubkey(),
+        &distinct_operators(),
+        3,
+        5,
+        DerivationMode::PathAStateless,
+        Some(&prior),
+        E_PRIOR_EPOCH_VAULT_NOT_PAUSED,
+        "epoch=2 with prior emergency-paused (not rotation-finalized)",
+    );
+}
+
+#[test]
+fn epoch_two_with_wrong_asset_predecessor_rejected() {
+    let prior = PriorVaultSnapshot {
+        asset: AssetId::Eth,
+        epoch: 1,
+        status: VaultStatus::Paused,
+        paused_reason: Some(PauseReason::RotationFinalized),
+    };
+    assert_rejects(
+        AssetId::Btc,
+        2,
+        &good_pubkey(),
+        &distinct_operators(),
+        3,
+        5,
+        DerivationMode::PathAStateless,
+        Some(&prior),
+        E_PRIOR_EPOCH_VAULT_MISSING,
+        "epoch=2 BTC with ETH predecessor",
+    );
+}
