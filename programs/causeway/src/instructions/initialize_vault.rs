@@ -53,6 +53,66 @@ pub struct InitializeVault<'info> {
     pub system_program: Program<'info, System>,
 }
 
+/// Snapshot of the prior-epoch vault's mutable lifecycle state. Pulled out so
+/// the validation predicate is unit-testable without spinning up an Account.
+#[derive(Clone, Copy, Debug)]
+pub struct PriorVaultSnapshot {
+    pub asset: AssetId,
+    pub epoch: u32,
+    pub status: VaultStatus,
+    pub paused_reason: Option<PauseReason>,
+}
+
+/// Pure-logic validation of the `initialize_vault` arguments. Lives here so
+/// the same code path is exercised by unit tests *and* by the on-chain
+/// handler. Returning `Result` lets us preserve the named error variants
+/// surfaced via `require!`.
+pub fn validate_init_params(
+    asset: AssetId,
+    epoch: u32,
+    threshold_pubkey: &[u8; 33],
+    operator_set: &[Pubkey; 5],
+    k_sig: u8,
+    n_op: u8,
+    derivation_mode: DerivationMode,
+    prior_vault: Option<&PriorVaultSnapshot>,
+) -> Result<()> {
+    require!(
+        k_sig == M1_K_SIG && n_op == M1_N_OP,
+        CausewayError::InvalidThresholdParameters
+    );
+    require!(
+        all_pairwise_distinct(operator_set),
+        CausewayError::OperatorPubkeyDuplicate
+    );
+    require!(
+        is_valid_compressed_secp256k1(threshold_pubkey),
+        CausewayError::InvalidThresholdPubkey
+    );
+    if asset == AssetId::Btc {
+        require!(
+            derivation_mode == DerivationMode::PathAStateless,
+            CausewayError::BtcRequiresPathA
+        );
+    }
+    if epoch >= 2 {
+        let prior = prior_vault.ok_or(CausewayError::PriorEpochVaultMissing)?;
+        require!(
+            prior.asset == asset && prior.epoch == epoch - 1,
+            CausewayError::PriorEpochVaultMissing
+        );
+        require!(
+            prior.status == VaultStatus::Paused,
+            CausewayError::PriorEpochVaultNotPaused
+        );
+        require!(
+            prior.paused_reason == Some(PauseReason::RotationFinalized),
+            CausewayError::PriorEpochVaultNotPaused
+        );
+    }
+    Ok(())
+}
+
 pub fn handler(
     ctx: Context<InitializeVault>,
     asset: AssetId,
@@ -68,45 +128,24 @@ pub fn handler(
         ctx.accounts.protocol_config.governance_authority,
         CausewayError::UnauthorizedGovernanceSigner,
     );
-    require!(
-        k_sig == M1_K_SIG && n_op == M1_N_OP,
-        CausewayError::InvalidThresholdParameters
-    );
-    require!(
-        all_pairwise_distinct(&operator_set),
-        CausewayError::OperatorPubkeyDuplicate
-    );
-    require!(
-        is_valid_compressed_secp256k1(&threshold_pubkey),
-        CausewayError::InvalidThresholdPubkey
-    );
-    if asset == AssetId::Btc {
-        require!(
-            derivation_mode == DerivationMode::PathAStateless,
-            CausewayError::BtcRequiresPathA
-        );
-    }
-    if epoch >= 2 {
-        let prior = ctx
-            .accounts
-            .prior_vault
-            .as_ref()
-            .ok_or(CausewayError::PriorEpochVaultMissing)?;
-        require!(
-            prior.asset == asset && prior.epoch == epoch - 1,
-            CausewayError::PriorEpochVaultMissing
-        );
-        require!(
-            prior.status == VaultStatus::Paused,
-            CausewayError::PriorEpochVaultNotPaused
-        );
-        // The previous vault must have been retired-by-rotation specifically;
-        // an emergency-pause does not authorise spinning a fresh epoch.
-        require!(
-            prior.paused_reason == Some(PauseReason::RotationFinalized),
-            CausewayError::PriorEpochVaultNotPaused
-        );
-    }
+
+    let prior_snapshot = ctx.accounts.prior_vault.as_ref().map(|v| PriorVaultSnapshot {
+        asset: v.asset,
+        epoch: v.epoch,
+        status: v.status,
+        paused_reason: v.paused_reason,
+    });
+
+    validate_init_params(
+        asset,
+        epoch,
+        &threshold_pubkey,
+        &operator_set,
+        k_sig,
+        n_op,
+        derivation_mode,
+        prior_snapshot.as_ref(),
+    )?;
 
     let vault = &mut ctx.accounts.vault;
     vault.bump = ctx.bumps.vault;
