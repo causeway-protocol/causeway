@@ -68,6 +68,12 @@ pub fn handler(
         is_valid_compressed_secp256k1(&threshold_pubkey),
         CausewayError::InvalidThresholdPubkey
     );
+    if asset == AssetId::Btc {
+        require!(
+            derivation_mode == DerivationMode::PathAStateless,
+            CausewayError::BtcRequiresPathA
+        );
+    }
 
     let vault = &mut ctx.accounts.vault;
     vault.bump = ctx.bumps.vault;
