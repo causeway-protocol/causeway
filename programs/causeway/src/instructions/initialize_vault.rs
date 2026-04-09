@@ -11,6 +11,7 @@
 use anchor_lang::prelude::*;
 
 use crate::errors::CausewayError;
+use crate::sig_verification::is_valid_compressed_secp256k1;
 use crate::state::{
     AssetId, DerivationMode, ProtocolConfig, Vault, PROTOCOL_CONFIG_SEED, VAULT_LEN, VAULT_SEED,
 };
@@ -49,7 +50,7 @@ pub fn handler(
     ctx: Context<InitializeVault>,
     asset: AssetId,
     epoch: u32,
-    _threshold_pubkey: [u8; 33],
+    threshold_pubkey: [u8; 33],
     operator_set: [Pubkey; 5],
     k_sig: u8,
     n_op: u8,
@@ -63,11 +64,16 @@ pub fn handler(
         all_pairwise_distinct(&operator_set),
         CausewayError::OperatorPubkeyDuplicate
     );
+    require!(
+        is_valid_compressed_secp256k1(&threshold_pubkey),
+        CausewayError::InvalidThresholdPubkey
+    );
 
     let vault = &mut ctx.accounts.vault;
     vault.bump = ctx.bumps.vault;
     vault.asset = asset;
     vault.epoch = epoch;
+    vault.threshold_pubkey = threshold_pubkey;
     vault.operator_set = operator_set;
     vault.k_sig = k_sig;
     vault.n_op = n_op;
