@@ -99,3 +99,116 @@ fn happy_path_btc_epoch_two_with_finalized_predecessor() {
     )
     .expect("epoch-2 BTC vault must accept when predecessor is rotation-finalized");
 }
+
+/// Helper: assert that `validate_init_params` returns the named error.
+fn assert_rejects(
+    asset: AssetId,
+    epoch: u32,
+    threshold_pubkey: &[u8; 33],
+    operator_set: &[Pubkey; 5],
+    k_sig: u8,
+    n_op: u8,
+    derivation_mode: DerivationMode,
+    prior: Option<&PriorVaultSnapshot>,
+    expected_code: u32,
+    label: &str,
+) {
+    use anchor_lang::error::Error;
+    let err = validate_init_params(
+        asset,
+        epoch,
+        threshold_pubkey,
+        operator_set,
+        k_sig,
+        n_op,
+        derivation_mode,
+        prior,
+    )
+    .expect_err(label);
+    match err {
+        Error::AnchorError(ae) => assert_eq!(
+            ae.error_code_number, expected_code,
+            "{label}: wrong error code (got {:?})",
+            ae
+        ),
+        other => panic!("{label}: expected AnchorError, got {other:?}"),
+    }
+}
+
+// Anchor encodes #[error_code] variants starting at 6000. The order in
+// `errors.rs` determines the discriminant: ProtocolConfigAlreadyInitialized=0,
+// UnauthorizedGovernanceSigner=1, ... OperatorPubkeyDuplicate=4,
+// InvalidThresholdParameters=5, InvalidThresholdPubkey=6, BtcRequiresPathA=7,
+// PriorEpochVaultMissing=8, PriorEpochVaultNotPaused=9.
+const ERR_BASE: u32 = 6000;
+const E_OPERATOR_DUPLICATE: u32 = ERR_BASE + 4;
+const E_INVALID_THRESHOLD_PARAMS: u32 = ERR_BASE + 5;
+const E_INVALID_THRESHOLD_PUBKEY: u32 = ERR_BASE + 6;
+
+#[test]
+fn t_001_a_operator_duplicate_rejected() {
+    let mut ops = distinct_operators();
+    ops[1] = ops[0]; // op0 == op1
+    assert_rejects(
+        AssetId::Btc,
+        1,
+        &good_pubkey(),
+        &ops,
+        3,
+        5,
+        DerivationMode::PathAStateless,
+        None,
+        E_OPERATOR_DUPLICATE,
+        "T-001-A: duplicate operator",
+    );
+}
+
+#[test]
+fn t_001_b_k_sig_two_rejected() {
+    assert_rejects(
+        AssetId::Btc,
+        1,
+        &good_pubkey(),
+        &distinct_operators(),
+        2,
+        5,
+        DerivationMode::PathAStateless,
+        None,
+        E_INVALID_THRESHOLD_PARAMS,
+        "T-001-B: k_sig=2",
+    );
+}
+
+#[test]
+fn t_001_c_n_op_four_rejected() {
+    assert_rejects(
+        AssetId::Btc,
+        1,
+        &good_pubkey(),
+        &distinct_operators(),
+        3,
+        4,
+        DerivationMode::PathAStateless,
+        None,
+        E_INVALID_THRESHOLD_PARAMS,
+        "T-001-C: n_op=4",
+    );
+}
+
+#[test]
+fn t_001_d_uncompressed_pubkey_rejected() {
+    let mut p = good_pubkey();
+    p[0] = 0x04; // uncompressed prefix
+    assert_rejects(
+        AssetId::Btc,
+        1,
+        &p,
+        &distinct_operators(),
+        3,
+        5,
+        DerivationMode::PathAStateless,
+        None,
+        E_INVALID_THRESHOLD_PUBKEY,
+        "T-001-D: uncompressed pubkey",
+    );
+}
