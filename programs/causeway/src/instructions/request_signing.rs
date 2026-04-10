@@ -226,6 +226,13 @@ pub fn handler(
     req.is_rotation_drain = is_rotation_drain;
     req.destination_address_hash = destination_address_hash;
     req.status = crate::state::RequestStatus::Pending;
+    // Explicit defaults: Anchor `init` zero-fills the account, but stamping
+    // these fields makes the post-condition obvious to a reviewer and
+    // protects against future struct-layout changes that might leave
+    // garbage in the unset region.
+    req.participating_operators = [false; 5];
+    req.completed_signature = None;
+    req.completed_slot = None;
     req.rent_payer = ctx.accounts.rent_payer.key();
 
     let signing_request_pda = ctx.accounts.signing_request.key();
