@@ -41,4 +41,10 @@ pub enum CausewayError {
     VaultNotPaused,
     #[msg("Vault has been permanently retired by rotation and cannot be unpaused")]
     VaultPermanentlyRetired,
+
+    // ---- Derivation path canonicalization (CWY-002) ----
+    #[msg("Derivation path exceeds the M1 segment count limit (max 4)")]
+    DerivationPathTooLong,
+    #[msg("Derivation path segment exceeds 32 bytes")]
+    DerivationPathSegmentTooLong,
 }

@@ -5,6 +5,7 @@
 use anchor_lang::prelude::*;
 
 pub mod auth;
+pub mod derivation_path;
 pub mod errors;
 pub mod events;
 pub mod instructions;
