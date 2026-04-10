@@ -55,4 +55,10 @@ pub enum CausewayError {
     TenantProgramNotExecutable,
     #[msg("Derivation path hash argument does not match the supplied path")]
     DerivationPathHashMismatch,
+
+    // ---- request_signing — I5 (deadline window) ----
+    #[msg("Deadline slot has already passed")]
+    DeadlineExpired,
+    #[msg("Deadline slot exceeds the maximum request TTL")]
+    DeadlineTooFar,
 }

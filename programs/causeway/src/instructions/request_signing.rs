@@ -17,6 +17,7 @@ use crate::errors::CausewayError;
 use crate::state::{
     SigningRequest, Vault, SIGNING_REQUEST_LEN, SIGNING_REQUEST_SEED,
 };
+use crate::MAX_REQUEST_TTL_SLOTS;
 
 pub const TENANT_AUTHORITY_SEED: &[u8] = b"causeway:tenant-authority:v1";
 
@@ -63,7 +64,7 @@ pub fn handler(
     derivation_path: Vec<Vec<u8>>,
     _sighash_to_sign: [u8; 32],
     _sighash_kind: crate::state::SighashKind,
-    _deadline_slot: u64,
+    deadline_slot: u64,
     _is_rotation_drain: bool,
     _destination_address_hash: Option<[u8; 32]>,
 ) -> Result<()> {
@@ -76,6 +77,15 @@ pub fn handler(
     require!(
         hash_now == derivation_path_hash_arg,
         CausewayError::DerivationPathHashMismatch
+    );
+
+    // I5 — deadline window. Reject deadlines that are already in the past
+    // or further than `MAX_REQUEST_TTL_SLOTS` ahead.
+    let now = Clock::get()?.slot;
+    require!(deadline_slot > now, CausewayError::DeadlineExpired);
+    require!(
+        deadline_slot - now <= MAX_REQUEST_TTL_SLOTS,
+        CausewayError::DeadlineTooFar
     );
 
     // I3 — tenant authority PDA verification.
@@ -102,6 +112,8 @@ pub fn handler(
     req.derivation_path_hash = hash_now;
     req.derivation_path_blob = canonical.bytes;
     req.derivation_path_len = canonical.len;
+    req.deadline_slot = deadline_slot;
+    req.created_slot = now;
     req.rent_payer = ctx.accounts.rent_payer.key();
     Ok(())
 }
