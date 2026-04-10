@@ -15,7 +15,7 @@ use anchor_lang::prelude::*;
 use crate::derivation_path::{canonicalize_derivation_path, derivation_path_hash};
 use crate::errors::CausewayError;
 use crate::state::{
-    SigningRequest, Vault, SIGNING_REQUEST_LEN, SIGNING_REQUEST_SEED,
+    SigningRequest, Vault, VaultStatus, SIGNING_REQUEST_LEN, SIGNING_REQUEST_SEED,
 };
 use crate::MAX_REQUEST_TTL_SLOTS;
 
@@ -65,8 +65,8 @@ pub fn handler(
     _sighash_to_sign: [u8; 32],
     _sighash_kind: crate::state::SighashKind,
     deadline_slot: u64,
-    _is_rotation_drain: bool,
-    _destination_address_hash: Option<[u8; 32]>,
+    is_rotation_drain: bool,
+    destination_address_hash: Option<[u8; 32]>,
 ) -> Result<()> {
     // Canonicalise the path inside the instruction. The argument-hash MUST
     // match — clients pass it explicitly so we can use it as a PDA seed
@@ -87,6 +87,41 @@ pub fn handler(
         deadline_slot - now <= MAX_REQUEST_TTL_SLOTS,
         CausewayError::DeadlineTooFar
     );
+
+    // I6 — vault status × is_rotation_drain matrix.
+    match ctx.accounts.vault.status {
+        VaultStatus::Active => {
+            require!(!is_rotation_drain, CausewayError::RotationDrainOnActiveVault);
+            require!(
+                destination_address_hash.is_none(),
+                CausewayError::NonDrainRequestRequiresNoDestination
+            );
+        }
+        VaultStatus::Rotating => {
+            require!(
+                is_rotation_drain,
+                CausewayError::RotationDrainOnlyOnRotatingVault
+            );
+            let commit = ctx
+                .accounts
+                .vault
+                .rotation_drain_commit
+                .as_ref()
+                .ok_or(CausewayError::RotationDrainOnlyOnRotatingVault)?;
+            let supplied = destination_address_hash
+                .ok_or(CausewayError::DrainDestinationMismatch)?;
+            require!(
+                supplied == commit.destination_address_hash,
+                CausewayError::DrainDestinationMismatch
+            );
+            require_keys_eq!(
+                ctx.accounts.tenant_program.key(),
+                commit.rotation_drain_authority,
+                CausewayError::DrainAuthorityMismatch,
+            );
+        }
+        VaultStatus::Paused => return err!(CausewayError::VaultPaused),
+    }
 
     // I3 — tenant authority PDA verification.
     require!(
@@ -114,6 +149,8 @@ pub fn handler(
     req.derivation_path_len = canonical.len;
     req.deadline_slot = deadline_slot;
     req.created_slot = now;
+    req.is_rotation_drain = is_rotation_drain;
+    req.destination_address_hash = destination_address_hash;
     req.rent_payer = ctx.accounts.rent_payer.key();
     Ok(())
 }

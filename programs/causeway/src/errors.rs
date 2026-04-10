@@ -61,4 +61,18 @@ pub enum CausewayError {
     DeadlineExpired,
     #[msg("Deadline slot exceeds the maximum request TTL")]
     DeadlineTooFar,
+
+    // ---- request_signing — I6 (vault status × drain matrix) ----
+    #[msg("Vault is paused; no signing requests accepted")]
+    VaultPaused,
+    #[msg("Rotation-drain flag is only valid against a Rotating vault")]
+    RotationDrainOnActiveVault,
+    #[msg("Active and Paused vaults require is_rotation_drain=false and no destination hash")]
+    NonDrainRequestRequiresNoDestination,
+    #[msg("Drain destination hash does not match the rotation commitment")]
+    DrainDestinationMismatch,
+    #[msg("Rotation drain may only be initiated by the committed authority program")]
+    DrainAuthorityMismatch,
+    #[msg("Rotating vault only accepts is_rotation_drain=true requests")]
+    RotationDrainOnlyOnRotatingVault,
 }
