@@ -47,4 +47,12 @@ pub enum CausewayError {
     DerivationPathTooLong,
     #[msg("Derivation path segment exceeds 32 bytes")]
     DerivationPathSegmentTooLong,
+
+    // ---- request_signing — I3 (tenant authority) ----
+    #[msg("Tenant authority PDA does not match the canonical derivation")]
+    TenantAuthorityMismatch,
+    #[msg("Tenant program account is not executable")]
+    TenantProgramNotExecutable,
+    #[msg("Derivation path hash argument does not match the supplied path")]
+    DerivationPathHashMismatch,
 }

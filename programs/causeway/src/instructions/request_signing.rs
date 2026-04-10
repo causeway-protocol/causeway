@@ -12,9 +12,13 @@
 
 use anchor_lang::prelude::*;
 
+use crate::derivation_path::{canonicalize_derivation_path, derivation_path_hash};
+use crate::errors::CausewayError;
 use crate::state::{
     SigningRequest, Vault, SIGNING_REQUEST_LEN, SIGNING_REQUEST_SEED,
 };
+
+pub const TENANT_AUTHORITY_SEED: &[u8] = b"causeway:tenant-authority:v1";
 
 #[derive(Accounts)]
 #[instruction(request_id: [u8; 32], derivation_path_hash: [u8; 32])]
@@ -55,22 +59,49 @@ pub struct RequestSigning<'info> {
 pub fn handler(
     ctx: Context<RequestSigning>,
     request_id: [u8; 32],
-    _derivation_path_hash_arg: [u8; 32],
-    _derivation_path: Vec<Vec<u8>>,
+    derivation_path_hash_arg: [u8; 32],
+    derivation_path: Vec<Vec<u8>>,
     _sighash_to_sign: [u8; 32],
     _sighash_kind: crate::state::SighashKind,
     _deadline_slot: u64,
     _is_rotation_drain: bool,
     _destination_address_hash: Option<[u8; 32]>,
 ) -> Result<()> {
-    // Subsequent commits layer in I3, I5, I6, I7, I8 validations and the
-    // event emission. This skeleton just stamps the trivially-derivable
-    // identity fields so the account exists in a coherent state.
+    // Canonicalise the path inside the instruction. The argument-hash MUST
+    // match — clients pass it explicitly so we can use it as a PDA seed
+    // without re-computing the hash twice (once for the seed, once for the
+    // bind into round_id).
+    let canonical = canonicalize_derivation_path(&derivation_path)?;
+    let hash_now = derivation_path_hash(&canonical);
+    require!(
+        hash_now == derivation_path_hash_arg,
+        CausewayError::DerivationPathHashMismatch
+    );
+
+    // I3 — tenant authority PDA verification.
+    require!(
+        ctx.accounts.tenant_program.executable,
+        CausewayError::TenantProgramNotExecutable
+    );
+    let asset_byte = ctx.accounts.vault.asset.as_byte();
+    let (expected_pda, _bump) = Pubkey::find_program_address(
+        &[TENANT_AUTHORITY_SEED, &[asset_byte], hash_now.as_ref()],
+        ctx.accounts.tenant_program.key,
+    );
+    require_keys_eq!(
+        ctx.accounts.tenant_authority_pda.key(),
+        expected_pda,
+        CausewayError::TenantAuthorityMismatch,
+    );
+
     let req = &mut ctx.accounts.signing_request;
     req.bump = ctx.bumps.signing_request;
     req.vault = ctx.accounts.vault.key();
     req.tenant = ctx.accounts.tenant_program.key();
     req.request_id = request_id;
+    req.derivation_path_hash = hash_now;
+    req.derivation_path_blob = canonical.bytes;
+    req.derivation_path_len = canonical.len;
     req.rent_payer = ctx.accounts.rent_payer.key();
     Ok(())
 }
