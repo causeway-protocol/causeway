@@ -75,4 +75,8 @@ pub enum CausewayError {
     DrainAuthorityMismatch,
     #[msg("Rotating vault only accepts is_rotation_drain=true requests")]
     RotationDrainOnlyOnRotatingVault,
+
+    // ---- request_signing — I7/I8 (sighash compatibility) ----
+    #[msg("Sighash kind is incompatible with this vault's asset")]
+    SighashKindIncompatible,
 }

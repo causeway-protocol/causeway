@@ -15,9 +15,23 @@ use anchor_lang::prelude::*;
 use crate::derivation_path::{canonicalize_derivation_path, derivation_path_hash};
 use crate::errors::CausewayError;
 use crate::state::{
-    SigningRequest, Vault, VaultStatus, SIGNING_REQUEST_LEN, SIGNING_REQUEST_SEED,
+    AssetId, SighashKind, SigningRequest, Vault, VaultStatus, SIGNING_REQUEST_LEN,
+    SIGNING_REQUEST_SEED,
 };
 use crate::MAX_REQUEST_TTL_SLOTS;
+
+/// I8 — per-asset compatibility table for `SighashKind`. Centralised so the
+/// off-chain SDK can mirror it via test vectors.
+pub fn is_sighash_compatible(asset: AssetId, kind: SighashKind) -> bool {
+    matches!(
+        (asset, kind),
+        (AssetId::Btc, SighashKind::BtcTaprootKeySpend)
+            | (AssetId::Btc, SighashKind::BtcSegwitV0)
+            | (AssetId::Eth, SighashKind::EthLegacy)
+            | (AssetId::Eth, SighashKind::EthEip1559)
+            | (AssetId::ZecT, SighashKind::ZecTransparentZip244)
+    )
+}
 
 pub const TENANT_AUTHORITY_SEED: &[u8] = b"causeway:tenant-authority:v1";
 
@@ -62,8 +76,8 @@ pub fn handler(
     request_id: [u8; 32],
     derivation_path_hash_arg: [u8; 32],
     derivation_path: Vec<Vec<u8>>,
-    _sighash_to_sign: [u8; 32],
-    _sighash_kind: crate::state::SighashKind,
+    sighash_to_sign: [u8; 32],
+    sighash_kind: SighashKind,
     deadline_slot: u64,
     is_rotation_drain: bool,
     destination_address_hash: Option<[u8; 32]>,
@@ -86,6 +100,12 @@ pub fn handler(
     require!(
         deadline_slot - now <= MAX_REQUEST_TTL_SLOTS,
         CausewayError::DeadlineTooFar
+    );
+
+    // I8 — sighash kind ↔ asset compatibility.
+    require!(
+        is_sighash_compatible(ctx.accounts.vault.asset, sighash_kind),
+        CausewayError::SighashKindIncompatible
     );
 
     // I6 — vault status × is_rotation_drain matrix.
@@ -147,10 +167,13 @@ pub fn handler(
     req.derivation_path_hash = hash_now;
     req.derivation_path_blob = canonical.bytes;
     req.derivation_path_len = canonical.len;
+    req.sighash_to_sign = sighash_to_sign;
+    req.sighash_kind = sighash_kind;
     req.deadline_slot = deadline_slot;
     req.created_slot = now;
     req.is_rotation_drain = is_rotation_drain;
     req.destination_address_hash = destination_address_hash;
+    req.status = crate::state::RequestStatus::Pending;
     req.rent_payer = ctx.accounts.rent_payer.key();
     Ok(())
 }
