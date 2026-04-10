@@ -90,3 +90,48 @@ fn empty_segment_is_not_the_same_as_no_segments() {
         derivation_path_hash(&one_empty_seg)
     );
 }
+
+/// Independent reference implementation. Mirrors the Rust SDK's canonicaliser
+/// shape (CWY-022) — kept here so any divergence between the on-chain hash
+/// and the off-chain hash is caught at unit-test time.
+fn reference_canonical(segments: &[&[u8]]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.push(segments.len() as u8);
+    for s in segments {
+        out.push(s.len() as u8);
+        out.extend_from_slice(s);
+    }
+    out
+}
+
+fn reference_hash(segments: &[&[u8]]) -> [u8; 32] {
+    use anchor_lang::solana_program::hash::hash;
+    hash(&reference_canonical(segments)).to_bytes()
+}
+
+#[test]
+fn on_chain_hash_matches_independent_reference() {
+    for case in &[
+        vec![],
+        vec![b"alice".as_slice()],
+        vec![b"a".as_slice(), b"b".as_slice()],
+        vec![
+            &[0xAAu8; 32][..],
+            &[0xBBu8; 32][..],
+            &[0xCCu8; 32][..],
+            &[0xDDu8; 32][..],
+        ],
+    ] {
+        let onchain = derivation_path_hash(
+            &canonicalize_derivation_path(
+                &case.iter().map(|s| s.to_vec()).collect::<Vec<_>>(),
+            )
+            .expect("canonical encode"),
+        );
+        let reference = reference_hash(case);
+        assert_eq!(
+            onchain, reference,
+            "hash mismatch for case {case:?}"
+        );
+    }
+}
