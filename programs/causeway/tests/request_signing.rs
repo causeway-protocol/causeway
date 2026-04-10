@@ -141,3 +141,89 @@ fn t_002_e_btc_with_zec_sighash_kind_incompatible() {
     // that will exercise this end-to-end.
     let _ = E_SIGHASH_KIND_INCOMPATIBLE;
 }
+
+#[test]
+fn t_002_f_active_vault_with_drain_flag_rejected() {
+    let v = active_btc();
+    let err = validate_vault_status_for_request(&v, Pubkey::new_unique(), true, None)
+        .expect_err("T-002-F");
+    assert_code(err, E_ROTATION_DRAIN_ON_ACTIVE, "T-002-F");
+}
+
+#[test]
+fn t_002_f_active_vault_with_destination_hash_rejected() {
+    let v = active_btc();
+    let err = validate_vault_status_for_request(
+        &v,
+        Pubkey::new_unique(),
+        false,
+        Some([0xAB; 32]),
+    )
+    .expect_err("Active + destination_hash");
+    assert_code(err, E_NON_DRAIN_REQUIRES_NO_DESTINATION, "Active + dest");
+}
+
+#[test]
+fn t_002_g_rotating_vault_destination_mismatch_rejected() {
+    let auth = Pubkey::new_unique();
+    let v = rotating_btc(auth);
+    let err = validate_vault_status_for_request(&v, auth, true, Some([0xFF; 32]))
+        .expect_err("T-002-G");
+    // DrainDestinationMismatch = idx 24 = 6024
+    assert_code(err, ERR_BASE + 24, "T-002-G");
+}
+
+#[test]
+fn t_002_g_rotating_vault_no_destination_supplied_rejected() {
+    let auth = Pubkey::new_unique();
+    let v = rotating_btc(auth);
+    let err = validate_vault_status_for_request(&v, auth, true, None)
+        .expect_err("Rotating + no dest");
+    assert_code(err, ERR_BASE + 24, "Rotating + no dest");
+}
+
+#[test]
+fn rotating_vault_wrong_authority_rejected() {
+    let committed = Pubkey::new_unique();
+    let attacker = Pubkey::new_unique();
+    let v = rotating_btc(committed);
+    let err = validate_vault_status_for_request(&v, attacker, true, Some(ROTATION_DESTINATION))
+        .expect_err("wrong authority");
+    // DrainAuthorityMismatch = idx 25 = 6025
+    assert_code(err, ERR_BASE + 25, "wrong authority");
+}
+
+#[test]
+fn rotating_vault_without_drain_flag_rejected() {
+    let auth = Pubkey::new_unique();
+    let v = rotating_btc(auth);
+    let err = validate_vault_status_for_request(&v, auth, false, None).expect_err("no drain");
+    // RotationDrainOnlyOnRotatingVault = idx 26 = 6026
+    assert_code(err, ERR_BASE + 26, "Rotating without drain flag");
+}
+
+#[test]
+fn t_002_h_paused_vault_rejected() {
+    let v = VaultSnapshotForRequest {
+        asset: AssetId::Btc,
+        status: VaultStatus::Paused,
+        rotation_drain_destination: None,
+        rotation_drain_authority: None,
+    };
+    let err = validate_vault_status_for_request(&v, Pubkey::new_unique(), false, None)
+        .expect_err("T-002-H");
+    assert_code(err, E_VAULT_PAUSED, "T-002-H");
+}
+
+// T-002-I (path with 5 segments) and T-002-J (segment > 32 bytes) are
+// covered in `tests/derivation_path.rs`. Documented here for completeness.
+
+#[test]
+fn t_002_i_documented_in_derivation_path_tests() {
+    // See `tests/derivation_path.rs::five_segments_rejected`.
+}
+
+#[test]
+fn t_002_j_documented_in_derivation_path_tests() {
+    // See `tests/derivation_path.rs::segment_over_32_bytes_rejected`.
+}
