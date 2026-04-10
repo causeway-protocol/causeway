@@ -14,6 +14,7 @@ use anchor_lang::prelude::*;
 
 use crate::derivation_path::{canonicalize_derivation_path, derivation_path_hash};
 use crate::errors::CausewayError;
+use crate::events::RequestCreated;
 use crate::state::{
     AssetId, SighashKind, SigningRequest, Vault, VaultStatus, SIGNING_REQUEST_LEN,
     SIGNING_REQUEST_SEED,
@@ -175,5 +176,19 @@ pub fn handler(
     req.destination_address_hash = destination_address_hash;
     req.status = crate::state::RequestStatus::Pending;
     req.rent_payer = ctx.accounts.rent_payer.key();
+
+    let signing_request_pda = ctx.accounts.signing_request.key();
+    emit!(RequestCreated {
+        signing_request: signing_request_pda,
+        vault: ctx.accounts.vault.key(),
+        tenant: ctx.accounts.tenant_program.key(),
+        derivation_path_hash: hash_now,
+        sighash_to_sign,
+        sighash_kind,
+        deadline_slot,
+        is_rotation_drain,
+        destination_address_hash,
+    });
+
     Ok(())
 }

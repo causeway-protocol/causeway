@@ -5,7 +5,7 @@
 
 use anchor_lang::prelude::*;
 
-use crate::state::{AssetId, DerivationMode, PauseReason};
+use crate::state::{AssetId, DerivationMode, PauseReason, SighashKind};
 
 #[event]
 pub struct ProtocolConfigInitialized {
@@ -24,6 +24,19 @@ pub struct VaultInitialized {
     pub operator_set: [Pubkey; 5],
     pub derivation_mode: DerivationMode,
     pub created_at: i64,
+}
+
+#[event]
+pub struct RequestCreated {
+    pub signing_request: Pubkey,
+    pub vault: Pubkey,
+    pub tenant: Pubkey,
+    pub derivation_path_hash: [u8; 32],
+    pub sighash_to_sign: [u8; 32],
+    pub sighash_kind: SighashKind,
+    pub deadline_slot: u64,
+    pub is_rotation_drain: bool,
+    pub destination_address_hash: Option<[u8; 32]>,
 }
 
 #[event]
