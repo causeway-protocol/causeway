@@ -20,6 +20,11 @@ declare_id!("4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi");
 pub const M1_K_SIG: u8 = 3;
 pub const M1_N_OP: u8 = 5;
 
+/// Maximum lifetime of a `SigningRequest` in Solana slots (~30 minutes at
+/// 400ms/slot). The deadline window is also bounded below by the current
+/// slot — see I5 in spec §7.2.
+pub const MAX_REQUEST_TTL_SLOTS: u64 = 4500;
+
 #[program]
 pub mod causeway {
     use super::*;
@@ -66,5 +71,30 @@ pub mod causeway {
 
     pub fn unpause_vault(ctx: Context<UnpauseVault>) -> Result<()> {
         instructions::unpause_vault::handler(ctx)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn request_signing(
+        ctx: Context<RequestSigning>,
+        request_id: [u8; 32],
+        derivation_path_hash_arg: [u8; 32],
+        derivation_path: Vec<Vec<u8>>,
+        sighash_to_sign: [u8; 32],
+        sighash_kind: state::SighashKind,
+        deadline_slot: u64,
+        is_rotation_drain: bool,
+        destination_address_hash: Option<[u8; 32]>,
+    ) -> Result<()> {
+        instructions::request_signing::handler(
+            ctx,
+            request_id,
+            derivation_path_hash_arg,
+            derivation_path,
+            sighash_to_sign,
+            sighash_kind,
+            deadline_slot,
+            is_rotation_drain,
+            destination_address_hash,
+        )
     }
 }
