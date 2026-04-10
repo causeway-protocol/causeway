@@ -21,17 +21,23 @@ use crate::state::{
 };
 use crate::MAX_REQUEST_TTL_SLOTS;
 
-/// I8 — per-asset compatibility table for `SighashKind`. Centralised so the
-/// off-chain SDK can mirror it via test vectors.
+/// I8 — per-asset compatibility table for `SighashKind`.
+///
+/// Exported as a `const` slice so the off-chain SDK can mirror it as JSON
+/// fixtures and tests can iterate the matrix directly. Adding a new asset
+/// or sighash kind requires updating exactly this table.
+pub const SIGHASH_COMPAT_TABLE: &[(AssetId, SighashKind)] = &[
+    (AssetId::Btc, SighashKind::BtcTaprootKeySpend),
+    (AssetId::Btc, SighashKind::BtcSegwitV0),
+    (AssetId::Eth, SighashKind::EthLegacy),
+    (AssetId::Eth, SighashKind::EthEip1559),
+    (AssetId::ZecT, SighashKind::ZecTransparentZip244),
+];
+
 pub fn is_sighash_compatible(asset: AssetId, kind: SighashKind) -> bool {
-    matches!(
-        (asset, kind),
-        (AssetId::Btc, SighashKind::BtcTaprootKeySpend)
-            | (AssetId::Btc, SighashKind::BtcSegwitV0)
-            | (AssetId::Eth, SighashKind::EthLegacy)
-            | (AssetId::Eth, SighashKind::EthEip1559)
-            | (AssetId::ZecT, SighashKind::ZecTransparentZip244)
-    )
+    SIGHASH_COMPAT_TABLE
+        .iter()
+        .any(|&(a, k)| a == asset && k == kind)
 }
 
 /// Lightweight snapshot of vault fields read by validation. Decoupled from
