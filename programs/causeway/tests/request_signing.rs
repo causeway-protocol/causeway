@@ -85,14 +85,59 @@ fn deadline_at_max_ttl_accepted() {
 #[test]
 fn deadline_one_past_max_ttl_rejected() {
     let err = validate_deadline(0, 4501).expect_err("d-now=4501");
+    assert_code(err, E_DEADLINE_TOO_FAR, "d-now=4501");
+}
+
+// Anchor error codes from `errors.rs` (zero-indexed):
+const ERR_BASE: u32 = 6000;
+const E_DEADLINE_EXPIRED: u32 = ERR_BASE + 19;
+const E_DEADLINE_TOO_FAR: u32 = ERR_BASE + 20;
+const E_VAULT_PAUSED: u32 = ERR_BASE + 21;
+const E_ROTATION_DRAIN_ON_ACTIVE: u32 = ERR_BASE + 22;
+const E_NON_DRAIN_REQUIRES_NO_DESTINATION: u32 = ERR_BASE + 23;
+const E_SIGHASH_KIND_INCOMPATIBLE: u32 = ERR_BASE + 28;
+
+fn assert_code(err: anchor_lang::error::Error, expected: u32, label: &str) {
     match err {
-        anchor_lang::error::Error::AnchorError(ae) => {
-            assert_eq!(
-                ae.error_code_number,
-                6000 + 20,
-                "expected DeadlineTooFar (got {ae:?})"
-            );
-        }
-        other => panic!("expected AnchorError, got {other:?}"),
+        anchor_lang::error::Error::AnchorError(ae) => assert_eq!(
+            ae.error_code_number, expected,
+            "{label}: got {ae:?}"
+        ),
+        other => panic!("{label}: expected AnchorError, got {other:?}"),
     }
+}
+
+// T-002-A and T-002-B (tenant-authority PDA mismatch / non-executable program)
+// require a full Solana context and are deferred to the integration suite.
+
+#[test]
+fn t_002_c_deadline_in_past_rejected() {
+    let err = validate_deadline(1000, 999).expect_err("T-002-C");
+    assert_code(err, E_DEADLINE_EXPIRED, "T-002-C");
+}
+
+#[test]
+fn t_002_c_deadline_at_current_slot_rejected() {
+    // Strictly-greater rule: deadline == now is also expired.
+    let err = validate_deadline(1000, 1000).expect_err("d=now");
+    assert_code(err, E_DEADLINE_EXPIRED, "d=now");
+}
+
+#[test]
+fn t_002_d_deadline_too_far_rejected() {
+    let err = validate_deadline(0, 5001).expect_err("T-002-D");
+    assert_code(err, E_DEADLINE_TOO_FAR, "T-002-D");
+}
+
+#[test]
+fn t_002_e_btc_with_zec_sighash_kind_incompatible() {
+    // The sighash compatibility table is checked at the call site; here we
+    // verify the table itself enforces the rejection.
+    assert!(!is_sighash_compatible(
+        AssetId::Btc,
+        SighashKind::ZecTransparentZip244
+    ));
+    // Document the on-chain error code surface for the integration tests
+    // that will exercise this end-to-end.
+    let _ = E_SIGHASH_KIND_INCOMPATIBLE;
 }
