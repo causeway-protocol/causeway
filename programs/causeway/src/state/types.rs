@@ -53,3 +53,35 @@ pub enum PauseReason {
     GovernanceHalt = 1,
     RotationFinalized = 2,
 }
+
+/// Lifecycle of a `SigningRequest` (spec §7.1).
+#[derive(AnchorSerialize, AnchorDeserialize, InitSpace, Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum RequestStatus {
+    Pending = 0,
+    Completed = 1,
+    Failed = 2,
+}
+
+/// Per-asset sighash discriminator used in I8 compatibility checks.
+#[derive(AnchorSerialize, AnchorDeserialize, InitSpace, Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum SighashKind {
+    BtcTaprootKeySpend = 0,
+    BtcSegwitV0 = 1,
+    EthLegacy = 2,
+    EthEip1559 = 3,
+    ZecTransparentZip244 = 4,
+}
+
+/// Wire format of the final aggregated signature stored on-chain.
+#[derive(AnchorSerialize, AnchorDeserialize, InitSpace, Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum SignatureFormat {
+    /// 64-byte BIP-340 Schnorr (BTC Taproot key-spend).
+    Schnorr64 = 0,
+    /// DER-encoded ECDSA, 70-72 bytes (ZEC-T).
+    EcdsaDer = 1,
+    /// 65-byte recoverable ECDSA `r || s || v` (ETH).
+    EcdsaRecoverable65 = 2,
+}
