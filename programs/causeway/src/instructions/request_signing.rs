@@ -34,6 +34,73 @@ pub fn is_sighash_compatible(asset: AssetId, kind: SighashKind) -> bool {
     )
 }
 
+/// Lightweight snapshot of vault fields read by validation. Decoupled from
+/// the on-chain Account so unit tests can drive the predicate directly.
+#[derive(Clone, Copy, Debug)]
+pub struct VaultSnapshotForRequest {
+    pub asset: AssetId,
+    pub status: VaultStatus,
+    pub rotation_drain_destination: Option<[u8; 32]>,
+    pub rotation_drain_authority: Option<Pubkey>,
+}
+
+/// I5 — deadline window. `current_slot` and `deadline_slot` are explicit so
+/// callers can simulate.
+pub fn validate_deadline(current_slot: u64, deadline_slot: u64) -> Result<()> {
+    require!(deadline_slot > current_slot, CausewayError::DeadlineExpired);
+    require!(
+        deadline_slot - current_slot <= MAX_REQUEST_TTL_SLOTS,
+        CausewayError::DeadlineTooFar
+    );
+    Ok(())
+}
+
+/// I6 — vault status × `is_rotation_drain` matrix.
+pub fn validate_vault_status_for_request(
+    vault: &VaultSnapshotForRequest,
+    tenant_program_id: Pubkey,
+    is_rotation_drain: bool,
+    destination_address_hash: Option<[u8; 32]>,
+) -> Result<()> {
+    match vault.status {
+        VaultStatus::Active => {
+            require!(
+                !is_rotation_drain,
+                CausewayError::RotationDrainOnActiveVault
+            );
+            require!(
+                destination_address_hash.is_none(),
+                CausewayError::NonDrainRequestRequiresNoDestination
+            );
+        }
+        VaultStatus::Rotating => {
+            require!(
+                is_rotation_drain,
+                CausewayError::RotationDrainOnlyOnRotatingVault
+            );
+            let committed_destination = vault
+                .rotation_drain_destination
+                .ok_or(CausewayError::RotationDrainOnlyOnRotatingVault)?;
+            let supplied =
+                destination_address_hash.ok_or(CausewayError::DrainDestinationMismatch)?;
+            require!(
+                supplied == committed_destination,
+                CausewayError::DrainDestinationMismatch
+            );
+            let committed_authority = vault
+                .rotation_drain_authority
+                .ok_or(CausewayError::DrainAuthorityMismatch)?;
+            require_keys_eq!(
+                tenant_program_id,
+                committed_authority,
+                CausewayError::DrainAuthorityMismatch,
+            );
+        }
+        VaultStatus::Paused => return err!(CausewayError::VaultPaused),
+    }
+    Ok(())
+}
+
 pub const TENANT_AUTHORITY_SEED: &[u8] = b"causeway:tenant-authority:v1";
 
 #[derive(Accounts)]
@@ -94,14 +161,9 @@ pub fn handler(
         CausewayError::DerivationPathHashMismatch
     );
 
-    // I5 — deadline window. Reject deadlines that are already in the past
-    // or further than `MAX_REQUEST_TTL_SLOTS` ahead.
+    // I5 — deadline window.
     let now = Clock::get()?.slot;
-    require!(deadline_slot > now, CausewayError::DeadlineExpired);
-    require!(
-        deadline_slot - now <= MAX_REQUEST_TTL_SLOTS,
-        CausewayError::DeadlineTooFar
-    );
+    validate_deadline(now, deadline_slot)?;
 
     // I8 — sighash kind ↔ asset compatibility.
     require!(
@@ -110,39 +172,28 @@ pub fn handler(
     );
 
     // I6 — vault status × is_rotation_drain matrix.
-    match ctx.accounts.vault.status {
-        VaultStatus::Active => {
-            require!(!is_rotation_drain, CausewayError::RotationDrainOnActiveVault);
-            require!(
-                destination_address_hash.is_none(),
-                CausewayError::NonDrainRequestRequiresNoDestination
-            );
-        }
-        VaultStatus::Rotating => {
-            require!(
-                is_rotation_drain,
-                CausewayError::RotationDrainOnlyOnRotatingVault
-            );
-            let commit = ctx
-                .accounts
-                .vault
-                .rotation_drain_commit
-                .as_ref()
-                .ok_or(CausewayError::RotationDrainOnlyOnRotatingVault)?;
-            let supplied = destination_address_hash
-                .ok_or(CausewayError::DrainDestinationMismatch)?;
-            require!(
-                supplied == commit.destination_address_hash,
-                CausewayError::DrainDestinationMismatch
-            );
-            require_keys_eq!(
-                ctx.accounts.tenant_program.key(),
-                commit.rotation_drain_authority,
-                CausewayError::DrainAuthorityMismatch,
-            );
-        }
-        VaultStatus::Paused => return err!(CausewayError::VaultPaused),
-    }
+    let vault_snapshot = VaultSnapshotForRequest {
+        asset: ctx.accounts.vault.asset,
+        status: ctx.accounts.vault.status,
+        rotation_drain_destination: ctx
+            .accounts
+            .vault
+            .rotation_drain_commit
+            .as_ref()
+            .map(|c| c.destination_address_hash),
+        rotation_drain_authority: ctx
+            .accounts
+            .vault
+            .rotation_drain_commit
+            .as_ref()
+            .map(|c| c.rotation_drain_authority),
+    };
+    validate_vault_status_for_request(
+        &vault_snapshot,
+        ctx.accounts.tenant_program.key(),
+        is_rotation_drain,
+        destination_address_hash,
+    )?;
 
     // I3 — tenant authority PDA verification.
     require!(
