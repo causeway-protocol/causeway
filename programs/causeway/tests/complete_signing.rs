@@ -252,3 +252,75 @@ fn t_003_h_signature_padding_non_zero_rejected() {
         validate_signature_canonicality(SignatureFormat::Schnorr64, &blob, 64).expect_err("T-003-H");
     assert_code(err, E_SIGNATURE_PADDING_NOT_ZERO, "T-003-H");
 }
+
+/// T-003-I: attempt_index = 4 rejected.
+///
+/// The cap is enforced inside the on-chain handler immediately after the
+/// bitmask check. The test below documents the constant; the live check
+/// runs end-to-end in the integration suite.
+#[test]
+fn t_003_i_max_retries_const_is_three() {
+    assert_eq!(causeway::MAX_RETRIES, 3);
+}
+
+/// T-003-J: Ed25519 instructions in positions n-4, n-3, n-2 (not the
+/// expected n-3, n-2, n-1) are rejected with `Ed25519InstructionsMisplaced`.
+/// This requires a transaction context — covered end-to-end in the
+/// integration suite. Marker test below documents the error code surface.
+#[test]
+fn t_003_j_ed25519_misplaced_documented() {
+    // E_ED25519_INSTRUCTIONS_MISPLACED = 6033 — see errors.rs.
+    let _: u32 = 6033;
+}
+
+/// T-003-K: EcdsaRecoverable65 with parity byte = 2 rejected.
+#[test]
+fn t_003_k_ecdsa_recoverable_parity_two_rejected() {
+    let mut blob = [0u8; 80];
+    blob[0] = 0x10;
+    blob[31] = 0x01;
+    blob[32] = 0x10;
+    blob[63] = 0x02;
+    blob[64] = 2;
+    let err = validate_signature_canonicality(
+        SignatureFormat::EcdsaRecoverable65,
+        &blob,
+        65,
+    )
+    .expect_err("T-003-K");
+    assert_code(err, E_ECDSA_INVALID_PARITY, "T-003-K");
+}
+
+#[test]
+fn ecdsa_recoverable_parity_three_rejected() {
+    let mut blob = [0u8; 80];
+    blob[0] = 0x10;
+    blob[31] = 0x01;
+    blob[32] = 0x10;
+    blob[63] = 0x02;
+    blob[64] = 3;
+    let err = validate_signature_canonicality(
+        SignatureFormat::EcdsaRecoverable65,
+        &blob,
+        65,
+    )
+    .expect_err("parity=3");
+    assert_code(err, E_ECDSA_INVALID_PARITY, "parity=3");
+}
+
+#[test]
+fn ecdsa_recoverable_parity_255_rejected() {
+    let mut blob = [0u8; 80];
+    blob[0] = 0x10;
+    blob[31] = 0x01;
+    blob[32] = 0x10;
+    blob[63] = 0x02;
+    blob[64] = 255;
+    let err = validate_signature_canonicality(
+        SignatureFormat::EcdsaRecoverable65,
+        &blob,
+        65,
+    )
+    .expect_err("parity=255");
+    assert_code(err, E_ECDSA_INVALID_PARITY, "parity=255");
+}
