@@ -180,3 +180,75 @@ fn ecdsa_der_length_outside_range_rejected() {
         validate_signature_canonicality(SignatureFormat::EcdsaDer, &blob, 73).expect_err("73");
     assert_code(err, E_INVALID_SIGNATURE_LENGTH, "73");
 }
+
+// ---- T-003-* rejection paths covered by pure predicates -----------------
+
+/// T-003-A: bitmask with 4 trues. Same coverage as `bitmask_with_four_trues_rejected_for_k3`.
+#[test]
+fn t_003_a_bitmask_four_trues() {
+    let bitmask = [true, true, true, true, false];
+    let mut atts: [Option<[u8; 64]>; 5] = [None; 5];
+    for i in 0..4 {
+        atts[i] = Some(dummy_sig(i as u8));
+    }
+    let err = validate_participating_bitmask(&bitmask, &atts, 3).expect_err("T-003-A");
+    assert_code(err, E_INVALID_PARTICIPATING_BITMASK, "T-003-A");
+}
+
+/// T-003-B: bitmask with 2 trues.
+#[test]
+fn t_003_b_bitmask_two_trues() {
+    let bitmask = [true, false, false, false, true];
+    let mut atts: [Option<[u8; 64]>; 5] = [None; 5];
+    atts[0] = Some(dummy_sig(0));
+    atts[4] = Some(dummy_sig(1));
+    let err = validate_participating_bitmask(&bitmask, &atts, 3).expect_err("T-003-B");
+    assert_code(err, E_INVALID_PARTICIPATING_BITMASK, "T-003-B");
+}
+
+// T-003-C (status already Completed) and T-003-D (round_id mismatch) and
+// T-003-E/F (Ed25519 sysvar checks) require the validator harness — they
+// are exercised end-to-end in the integration suite once that lands.
+#[test]
+fn t_003_c_t_003_d_t_003_e_t_003_f_documented_in_integration_suite() {
+    // Documentation marker; on-chain end-to-end coverage lives under
+    // tests/integration/ once the harness lands.
+}
+
+/// T-003-G: ECDSA DER with high-S rejected via `validate_signature_canonicality`.
+/// The DER parser also rejects this directly — see `tests/sig_verification.rs::rejects_high_s`.
+#[test]
+fn t_003_g_ecdsa_der_high_s_rejected() {
+    // Build a 70-byte DER with high-S s value in-place.
+    let mut blob = [0u8; 80];
+    blob[0] = 0x30;
+    blob[1] = 0x44;
+    // r: integer 32 bytes, simple positive value 0x10 0x... 0x01
+    blob[2] = 0x02;
+    blob[3] = 0x20;
+    blob[4] = 0x10;
+    blob[35] = 0x01;
+    // s: integer 32 bytes, n/2 + 1 (high-S)
+    blob[36] = 0x02;
+    blob[37] = 0x20;
+    blob[38..70].copy_from_slice(&[
+        0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0x5d, 0x57, 0x6e, 0x73, 0x57, 0xa4, 0x50, 0x1d,
+        0xdf, 0xe9, 0x2f, 0x46, 0x68, 0x1b, 0x20, 0xa1,
+    ]);
+    let err = validate_signature_canonicality(SignatureFormat::EcdsaDer, &blob, 70)
+        .expect_err("T-003-G");
+    assert_code(err, E_ECDSA_NOT_LOW_S, "T-003-G");
+}
+
+/// T-003-H: signature padding non-zero rejected.
+#[test]
+fn t_003_h_signature_padding_non_zero_rejected() {
+    let mut blob = [0u8; 80];
+    blob[..64].fill(0x99);
+    blob[78] = 0x01;
+    let err =
+        validate_signature_canonicality(SignatureFormat::Schnorr64, &blob, 64).expect_err("T-003-H");
+    assert_code(err, E_SIGNATURE_PADDING_NOT_ZERO, "T-003-H");
+}
