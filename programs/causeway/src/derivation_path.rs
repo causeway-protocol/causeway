@@ -70,6 +70,48 @@ pub fn derivation_path_hash(canonical: &Canonical) -> [u8; 32] {
     hash(&canonical.bytes[..canonical.len as usize]).to_bytes()
 }
 
+/// Encode the 5-bool participating-operators bitmask as a single byte.
+///
+/// Bit `i` (LSB-first) is set iff operator `i` participates. Coordinator
+/// and program agree on this layout because the byte is a load-bearing
+/// input to `round_id` and `payload_hash` and must be byte-identical
+/// across every implementation.
+pub fn participating_operators_to_byte(bits: &[bool; 5]) -> u8 {
+    let mut byte = 0u8;
+    for (i, &b) in bits.iter().enumerate() {
+        if b {
+            byte |= 1 << i;
+        }
+    }
+    byte
+}
+
+/// Canonical `round_id` per spec §8.1.
+///
+/// Inputs:
+///   * `signing_request_pda`  — full 32-byte account address
+///   * `attempt_index`        — `u8`, 0..MAX_RETRIES
+///   * `participating`        — 5-bool bitmask
+///   * `sighash_to_sign`      — 32 bytes from the signing request
+///   * `derivation_path_hash` — 32 bytes from the signing request
+pub fn compute_round_id(
+    signing_request_pda: &[u8; 32],
+    attempt_index: u8,
+    participating: &[bool; 5],
+    sighash_to_sign: &[u8; 32],
+    derivation_path_hash: &[u8; 32],
+) -> [u8; 32] {
+    use anchor_lang::solana_program::hash::Hasher;
+    let mut hasher = Hasher::default();
+    hasher.hash(b"causeway:round:v1");
+    hasher.hash(signing_request_pda);
+    hasher.hash(&[attempt_index]);
+    hasher.hash(&[participating_operators_to_byte(participating)]);
+    hasher.hash(sighash_to_sign);
+    hasher.hash(derivation_path_hash);
+    hasher.result().to_bytes()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,5 +181,37 @@ mod tests {
         c2.bytes[10] = 0xff;
         c2.bytes[100] = 0xff;
         assert_eq!(derivation_path_hash(&c1), derivation_path_hash(&c2));
+    }
+
+    #[test]
+    fn participating_byte_packs_lsb_first() {
+        assert_eq!(participating_operators_to_byte(&[false; 5]), 0);
+        assert_eq!(participating_operators_to_byte(&[true, false, false, false, false]), 0b00001);
+        assert_eq!(participating_operators_to_byte(&[false, false, false, false, true]), 0b10000);
+        assert_eq!(
+            participating_operators_to_byte(&[true, false, true, false, true]),
+            0b10101
+        );
+        assert_eq!(participating_operators_to_byte(&[true; 5]), 0b11111);
+    }
+
+    #[test]
+    fn round_id_is_deterministic_and_input_sensitive() {
+        let pda = [0x11u8; 32];
+        let bitmask = [true, false, true, true, false];
+        let sighash = [0x22u8; 32];
+        let path_hash = [0x33u8; 32];
+
+        let a = compute_round_id(&pda, 0, &bitmask, &sighash, &path_hash);
+        let b = compute_round_id(&pda, 0, &bitmask, &sighash, &path_hash);
+        assert_eq!(a, b, "deterministic");
+
+        let c = compute_round_id(&pda, 1, &bitmask, &sighash, &path_hash);
+        assert_ne!(a, c, "attempt_index input-sensitive");
+
+        let mut bitmask2 = bitmask;
+        bitmask2[1] = true;
+        let d = compute_round_id(&pda, 0, &bitmask2, &sighash, &path_hash);
+        assert_ne!(a, d, "bitmask input-sensitive");
     }
 }
