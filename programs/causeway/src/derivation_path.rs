@@ -86,6 +86,49 @@ pub fn participating_operators_to_byte(bits: &[bool; 5]) -> u8 {
     byte
 }
 
+/// Inputs to the canonical I4 `payload_hash`. Pulled out as a struct so the
+/// argument list isn't a horror to call.
+pub struct CompletePayloadInputs<'a> {
+    pub signing_request_pda: &'a [u8; 32],
+    pub vault: &'a [u8; 32],
+    pub tenant: &'a [u8; 32],
+    pub derivation_path_hash: &'a [u8; 32],
+    pub sighash_kind: u8,
+    pub sighash_to_sign: &'a [u8; 32],
+    pub signature_format: u8,
+    pub attempt_index: u8,
+    pub participating: &'a [bool; 5],
+    pub round_id: &'a [u8; 32],
+    pub is_rotation_drain: bool,
+    pub destination_address_hash: &'a [u8; 32],
+    pub signature_blob: &'a [u8],
+}
+
+/// Canonical `payload_hash` per spec §7.2 / Invariant I4.
+///
+/// This is the message every operator's Ed25519 attestation MUST cover.
+/// Coordinator and program agree on the byte layout below; any drift
+/// breaks all four `attestation == hash(payload)` checks in I1.
+pub fn compute_payload_hash(inputs: &CompletePayloadInputs<'_>) -> [u8; 32] {
+    use anchor_lang::solana_program::hash::Hasher;
+    let mut hasher = Hasher::default();
+    hasher.hash(b"causeway:complete:v1");
+    hasher.hash(inputs.signing_request_pda);
+    hasher.hash(inputs.vault);
+    hasher.hash(inputs.tenant);
+    hasher.hash(inputs.derivation_path_hash);
+    hasher.hash(&[inputs.sighash_kind]);
+    hasher.hash(inputs.sighash_to_sign);
+    hasher.hash(&[inputs.signature_format]);
+    hasher.hash(&[inputs.attempt_index]);
+    hasher.hash(&[participating_operators_to_byte(inputs.participating)]);
+    hasher.hash(inputs.round_id);
+    hasher.hash(&[inputs.is_rotation_drain as u8]);
+    hasher.hash(inputs.destination_address_hash);
+    hasher.hash(inputs.signature_blob);
+    hasher.result().to_bytes()
+}
+
 /// Canonical `round_id` per spec §8.1.
 ///
 /// Inputs:
@@ -193,6 +236,42 @@ mod tests {
             0b10101
         );
         assert_eq!(participating_operators_to_byte(&[true; 5]), 0b11111);
+    }
+
+    #[test]
+    fn payload_hash_is_deterministic_and_input_sensitive() {
+        let pda = [1u8; 32];
+        let vault = [2u8; 32];
+        let tenant = [3u8; 32];
+        let path = [4u8; 32];
+        let sighash = [5u8; 32];
+        let round = [6u8; 32];
+        let dest = [0u8; 32];
+        let blob = [0xAAu8; 64];
+        let bitmask = [true, true, true, false, false];
+
+        let mk = |attempt: u8, drain: bool| {
+            let inputs = CompletePayloadInputs {
+                signing_request_pda: &pda,
+                vault: &vault,
+                tenant: &tenant,
+                derivation_path_hash: &path,
+                sighash_kind: 0,
+                sighash_to_sign: &sighash,
+                signature_format: 0,
+                attempt_index: attempt,
+                participating: &bitmask,
+                round_id: &round,
+                is_rotation_drain: drain,
+                destination_address_hash: &dest,
+                signature_blob: &blob,
+            };
+            compute_payload_hash(&inputs)
+        };
+
+        assert_eq!(mk(0, false), mk(0, false), "deterministic");
+        assert_ne!(mk(0, false), mk(1, false), "attempt_index sensitive");
+        assert_ne!(mk(0, false), mk(0, true), "drain flag sensitive");
     }
 
     #[test]
