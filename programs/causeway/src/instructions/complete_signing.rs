@@ -15,10 +15,61 @@ use anchor_lang::prelude::*;
 use anchor_lang::solana_program::sysvar::instructions as sysvar_instructions;
 
 use crate::errors::CausewayError;
-use crate::sig_verification::parse_ed25519_instruction;
+use crate::sig_verification::{parse_canonical_der_low_s, parse_ed25519_instruction};
 use crate::state::{
     CompletedSignature, RequestStatus, SignatureFormat, SigningRequest, Vault,
 };
+
+/// I7 — per-format signature canonicality.
+///
+/// All formats share the same 80-byte storage envelope (`signature_blob`)
+/// with a declared `signature_len`. The trailing bytes after `signature_len`
+/// must be zero so the on-chain bytes are reproducible from
+/// `signature_blob[..signature_len]`.
+pub fn validate_signature_canonicality(
+    format: SignatureFormat,
+    blob: &[u8; 80],
+    len: u8,
+) -> Result<()> {
+    let len_usize = len as usize;
+    if len_usize > 80 {
+        return err!(CausewayError::InvalidSignatureLength);
+    }
+    // Padding must be zero across every format — see spec §7.2.
+    if blob[len_usize..].iter().any(|&b| b != 0) {
+        return err!(CausewayError::SignaturePaddingNotZero);
+    }
+    match format {
+        SignatureFormat::Schnorr64 => {
+            require!(len == 64, CausewayError::InvalidSignatureLength);
+            // BIP-340 Schnorr signatures are inherently canonical
+            // (the signing equation pins `s`); no low-S variant exists.
+        }
+        SignatureFormat::EcdsaDer => {
+            require!(
+                (70..=72).contains(&len),
+                CausewayError::InvalidSignatureLength
+            );
+            parse_canonical_der_low_s(&blob[..len_usize])
+                .map_err(|_| error!(CausewayError::EcdsaSignatureNotLowS))?;
+        }
+        SignatureFormat::EcdsaRecoverable65 => {
+            require!(len == 65, CausewayError::InvalidSignatureLength);
+            // bytes 0..32 = r, 32..64 = s, 64 = parity ∈ {0,1}.
+            let mut s = [0u8; 32];
+            s.copy_from_slice(&blob[32..64]);
+            if !crate::sig_verification::is_low_s(&s) {
+                return err!(CausewayError::EcdsaSignatureNotLowS);
+            }
+            let parity = blob[64];
+            require!(
+                parity == 0 || parity == 1,
+                CausewayError::EcdsaInvalidRecoveryParity
+            );
+        }
+    }
+    Ok(())
+}
 
 /// Validate the 3-of-5 participating bitmask and the per-slot Ed25519
 /// attestation envelope. The attestation array must be `Some(_)` exactly at
@@ -83,6 +134,15 @@ pub fn handler(
         &operator_attestations,
         ctx.accounts.vault.k_sig,
     )?;
+
+    // attempt_index ceiling.
+    require!(
+        attempt_index <= crate::MAX_RETRIES,
+        CausewayError::AttemptIndexOutOfRange
+    );
+
+    // I7 — signature canonicality.
+    validate_signature_canonicality(signature_format, &signature_blob, signature_len)?;
 
     // I1 — locate the three Ed25519 verification instructions immediately
     // preceding `complete_signing` in this transaction. Reading the
