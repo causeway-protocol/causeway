@@ -12,8 +12,10 @@
 //! This commit lands the skeleton + I2 status check only.
 
 use anchor_lang::prelude::*;
+use anchor_lang::solana_program::sysvar::instructions as sysvar_instructions;
 
 use crate::errors::CausewayError;
+use crate::sig_verification::parse_ed25519_instruction;
 use crate::state::{
     CompletedSignature, RequestStatus, SignatureFormat, SigningRequest, Vault,
 };
@@ -81,6 +83,50 @@ pub fn handler(
         &operator_attestations,
         ctx.accounts.vault.k_sig,
     )?;
+
+    // I1 — locate the three Ed25519 verification instructions immediately
+    // preceding `complete_signing` in this transaction. Reading the
+    // instructions sysvar guarantees that the runtime executed those
+    // instructions successfully (otherwise the transaction would have
+    // aborted before reaching us), so we treat the parsed pubkey/message/
+    // signature triple as authoritative for the I4 check below.
+    let ix_sysvar = &ctx.accounts.instructions;
+    let n = sysvar_instructions::load_current_index_checked(ix_sysvar)? as i64;
+    require!(n >= 3, CausewayError::Ed25519InstructionsMisplaced);
+
+    // The 3 selected operators in ascending index order. attestations[i]
+    // is Some(_) for those positions and None otherwise.
+    let mut selected_indices: [usize; 3] = [0; 3];
+    let mut k = 0usize;
+    for (i, &b) in participating_operators.iter().enumerate() {
+        if b {
+            if k < 3 {
+                selected_indices[k] = i;
+            }
+            k += 1;
+        }
+    }
+
+    for j in 0..3 {
+        let position = (n - 3 + j as i64) as usize;
+        let ix = sysvar_instructions::load_instruction_at_checked(position, ix_sysvar)?;
+        require_keys_eq!(
+            ix.program_id,
+            anchor_lang::solana_program::ed25519_program::ID,
+            CausewayError::Ed25519InstructionsMisplaced,
+        );
+        let view = parse_ed25519_instruction(&ix.data)
+            .map_err(|_| error!(CausewayError::Ed25519InstructionsMisplaced))?;
+        let expected_signer = ctx.accounts.vault.operator_set[selected_indices[j]];
+        require!(
+            view.pubkey == expected_signer.as_ref(),
+            CausewayError::OperatorPubkeyMismatch
+        );
+        // The message-equals-payload-hash check lands in the next commit
+        // alongside the canonical payload_hash construction.
+        let _ = view.message;
+        let _ = view.signature;
+    }
 
     // Subsequent commits layer in:
     //   * bitmask validation
