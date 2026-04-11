@@ -167,6 +167,137 @@ pub fn parse_ed25519_instruction(data: &[u8]) -> Result<Ed25519View<'_>, Ed25519
     })
 }
 
+/// Half the secp256k1 group order, big-endian. A signature is "low-S" iff
+/// `s <= n/2` where `n` is the curve's group order. Modern Bitcoin and
+/// Ethereum chains reject high-S signatures as a malleability defence.
+///
+/// `n     = 0xFFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFE BAAEDCE6 AF48A03B BFD25E8C D0364141`
+/// `n / 2 = 0x7FFFFFFF FFFFFFFF FFFFFFFF FFFFFFFF 5D576E73 57A4501D DFE92F46 681B20A0`
+const SECP256K1_HALF_N: [u8; 32] = [
+    0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0x5d, 0x57, 0x6e, 0x73, 0x57, 0xa4, 0x50, 0x1d,
+    0xdf, 0xe9, 0x2f, 0x46, 0x68, 0x1b, 0x20, 0xa0,
+];
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum DerParseError {
+    /// Length outside the [70, 72] range we accept on-chain.
+    BadLength,
+    /// Missing the leading SEQUENCE tag (0x30).
+    MissingSequenceTag,
+    /// Declared SEQUENCE length doesn't match the slice we were handed.
+    SequenceLengthMismatch,
+    /// Missing one of the two INTEGER tags (0x02).
+    MissingIntegerTag,
+    /// Either `r` or `s` had an out-of-range length (must be 32 bytes after
+    /// stripping any leading zero pad).
+    BadIntegerLength,
+    /// `r` or `s` was zero, negative, or had an unnecessary leading zero.
+    NonCanonicalInteger,
+    /// `s` is larger than `n / 2`.
+    HighSNotAccepted,
+}
+
+/// Parse a DER-encoded ECDSA signature and enforce the canonical form
+/// + low-S rule. Returns the 32-byte big-endian `r` and `s` values on
+/// success. On-chain we don't actually need them — we only assert the
+/// signature is canonical and low-S — but extracting them lets tests
+/// double-check the parser behaviour.
+pub fn parse_canonical_der_low_s(sig: &[u8]) -> Result<([u8; 32], [u8; 32]), DerParseError> {
+    if !(70..=72).contains(&sig.len()) {
+        return Err(DerParseError::BadLength);
+    }
+    if sig[0] != 0x30 {
+        return Err(DerParseError::MissingSequenceTag);
+    }
+    let declared_len = sig[1] as usize;
+    if declared_len + 2 != sig.len() {
+        return Err(DerParseError::SequenceLengthMismatch);
+    }
+    if sig[2] != 0x02 {
+        return Err(DerParseError::MissingIntegerTag);
+    }
+    let r_len = sig[3] as usize;
+    if r_len == 0 || r_len > 33 {
+        return Err(DerParseError::BadIntegerLength);
+    }
+    let r_start = 4usize;
+    let r_end = r_start + r_len;
+    if r_end + 2 > sig.len() {
+        return Err(DerParseError::BadIntegerLength);
+    }
+    if sig[r_end] != 0x02 {
+        return Err(DerParseError::MissingIntegerTag);
+    }
+    let s_len = sig[r_end + 1] as usize;
+    if s_len == 0 || s_len > 33 {
+        return Err(DerParseError::BadIntegerLength);
+    }
+    let s_start = r_end + 2;
+    let s_end = s_start + s_len;
+    if s_end != sig.len() {
+        return Err(DerParseError::BadIntegerLength);
+    }
+
+    let r = canonicalise_der_integer(&sig[r_start..r_end])?;
+    let s = canonicalise_der_integer(&sig[s_start..s_end])?;
+
+    if !is_low_s(&s) {
+        return Err(DerParseError::HighSNotAccepted);
+    }
+    Ok((r, s))
+}
+
+/// Strip the leading zero (if any) and return the 32-byte big-endian value.
+/// Rejects zero, negative (high bit set without leading zero), and
+/// non-canonical leading-zero forms.
+fn canonicalise_der_integer(bytes: &[u8]) -> Result<[u8; 32], DerParseError> {
+    if bytes.is_empty() {
+        return Err(DerParseError::NonCanonicalInteger);
+    }
+    let stripped = if bytes[0] == 0x00 {
+        // Leading zero is only canonical when the next byte's high bit is set
+        // (otherwise the value would be interpreted as negative without it).
+        if bytes.len() == 1 {
+            return Err(DerParseError::NonCanonicalInteger);
+        }
+        if bytes[1] & 0x80 == 0 {
+            return Err(DerParseError::NonCanonicalInteger);
+        }
+        &bytes[1..]
+    } else {
+        // High bit unset means positive without padding — what we want.
+        if bytes[0] & 0x80 != 0 {
+            return Err(DerParseError::NonCanonicalInteger);
+        }
+        bytes
+    };
+    if stripped.len() > 32 {
+        return Err(DerParseError::BadIntegerLength);
+    }
+    if stripped.iter().all(|&b| b == 0) {
+        return Err(DerParseError::NonCanonicalInteger);
+    }
+    let mut out = [0u8; 32];
+    out[32 - stripped.len()..].copy_from_slice(stripped);
+    Ok(out)
+}
+
+/// `s <= n/2` in big-endian byte comparison.
+pub fn is_low_s(s: &[u8; 32]) -> bool {
+    for i in 0..32 {
+        if s[i] < SECP256K1_HALF_N[i] {
+            return true;
+        }
+        if s[i] > SECP256K1_HALF_N[i] {
+            return false;
+        }
+    }
+    // Equal: s == n/2 is still canonical low-S by convention.
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
