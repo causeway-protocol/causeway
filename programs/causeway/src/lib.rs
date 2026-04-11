@@ -25,6 +25,10 @@ pub const M1_N_OP: u8 = 5;
 /// slot — see I5 in spec §7.2.
 pub const MAX_REQUEST_TTL_SLOTS: u64 = 4500;
 
+/// Maximum value of `attempt_index` accepted by `complete_signing` (spec §8.1).
+/// 0..=3 = up to four attempts per signing request.
+pub const MAX_RETRIES: u8 = 3;
+
 #[program]
 pub mod causeway {
     use super::*;
@@ -71,6 +75,29 @@ pub mod causeway {
 
     pub fn unpause_vault(ctx: Context<UnpauseVault>) -> Result<()> {
         instructions::unpause_vault::handler(ctx)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn complete_signing(
+        ctx: Context<CompleteSigning>,
+        participating_operators: [bool; 5],
+        attempt_index: u8,
+        round_id: [u8; 32],
+        signature_format: state::SignatureFormat,
+        signature_blob: [u8; 80],
+        signature_len: u8,
+        operator_attestations: [Option<[u8; 64]>; 5],
+    ) -> Result<()> {
+        instructions::complete_signing::handler(
+            ctx,
+            participating_operators,
+            attempt_index,
+            round_id,
+            signature_format,
+            signature_blob,
+            signature_len,
+            operator_attestations,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]

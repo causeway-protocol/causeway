@@ -79,4 +79,30 @@ pub enum CausewayError {
     // ---- request_signing — I7/I8 (sighash compatibility) ----
     #[msg("Sighash kind is incompatible with this vault's asset")]
     SighashKindIncompatible,
+
+    // ---- complete_signing (CWY-003) ----
+    #[msg("Signing request is not in Pending state")]
+    RequestNotPending,
+    #[msg("Bitmask must select exactly k_sig participating operators")]
+    InvalidParticipatingBitmask,
+    #[msg("Operator attestation slot does not match the bitmask")]
+    OperatorAttestationMissingForBitmaskSlot,
+    #[msg("attempt_index exceeds MAX_RETRIES")]
+    AttemptIndexOutOfRange,
+    #[msg("round_id does not match the canonical formula")]
+    RoundIdMismatch,
+    #[msg("Ed25519 verification instructions are not in positions n-3, n-2, n-1")]
+    Ed25519InstructionsMisplaced,
+    #[msg("Ed25519 instruction signer pubkey does not match operator set entry")]
+    OperatorPubkeyMismatch,
+    #[msg("Ed25519 instruction message does not match canonical payload_hash")]
+    AttestationPayloadMismatch,
+    #[msg("ECDSA signature is not in low-S canonical form")]
+    EcdsaSignatureNotLowS,
+    #[msg("ECDSA recoverable parity byte must be 0 or 1")]
+    EcdsaInvalidRecoveryParity,
+    #[msg("Signature padding bytes after signature_len must be zero")]
+    SignaturePaddingNotZero,
+    #[msg("Signature length is invalid for the declared signature format")]
+    InvalidSignatureLength,
 }

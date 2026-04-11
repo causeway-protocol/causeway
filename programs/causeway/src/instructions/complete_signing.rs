@@ -1,0 +1,100 @@
+//! `complete_signing` — close out a Pending request with a 3-of-5 attestation
+//! (spec §7.2, Invariants I1, I2, I4, I7).
+//!
+//! Validations are layered into this file across several commits:
+//!  * I2 — status must be Pending (atomic dual-coordinator race winner).
+//!  * Bitmask validation — exactly `k_sig` true entries; matching `Some()`.
+//!  * I7 — signature canonicality per format.
+//!  * Round-id binding — argument must equal the canonical formula.
+//!  * I4 — canonical payload_hash matches every operator attestation.
+//!  * I1 — Ed25519 sysvar instructions at positions n-3, n-2, n-1.
+//!
+//! This commit lands the skeleton + I2 status check only.
+
+use anchor_lang::prelude::*;
+
+use crate::errors::CausewayError;
+use crate::state::{
+    CompletedSignature, RequestStatus, SignatureFormat, SigningRequest, Vault,
+};
+
+#[derive(Accounts)]
+pub struct CompleteSigning<'info> {
+    #[account(
+        mut,
+        constraint = signing_request.vault == vault.key(),
+    )]
+    pub signing_request: Account<'info, SigningRequest>,
+
+    pub vault: Account<'info, Vault>,
+
+    /// Sysvar account exposing the current transaction's instructions. Read
+    /// in subsequent commits for I1 verification.
+    /// CHECK: address-checked below; manual sysvar wiring.
+    #[account(address = anchor_lang::solana_program::sysvar::instructions::ID)]
+    pub instructions: AccountInfo<'info>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn handler(
+    ctx: Context<CompleteSigning>,
+    participating_operators: [bool; 5],
+    attempt_index: u8,
+    round_id: [u8; 32],
+    signature_format: SignatureFormat,
+    signature_blob: [u8; 80],
+    signature_len: u8,
+    operator_attestations: [Option<[u8; 64]>; 5],
+) -> Result<()> {
+    // I2 — atomic status check. The dual-coordinator race is resolved here:
+    // whichever transaction lands first flips Pending → Completed; the
+    // second sees Completed and fails with this error.
+    require!(
+        ctx.accounts.signing_request.status == RequestStatus::Pending,
+        CausewayError::RequestNotPending
+    );
+
+    // Subsequent commits layer in:
+    //   * bitmask validation
+    //   * attempt-index + TTL
+    //   * signature canonicality
+    //   * round_id binding
+    //   * payload_hash + Ed25519 sysvar verification
+    //   * state mutation + RequestCompleted event
+
+    // For now stamp just enough to keep the account well-formed during the
+    // incremental build-out. The state transition lands once the
+    // verification pipeline is complete.
+    let _ = (
+        participating_operators,
+        attempt_index,
+        round_id,
+        signature_format,
+        signature_blob,
+        signature_len,
+        operator_attestations,
+    );
+
+    Ok(())
+}
+
+/// Helper used by future commits — assemble a populated `CompletedSignature`
+/// once all checks pass.
+#[allow(dead_code)]
+fn build_completed_signature(
+    signature_format: SignatureFormat,
+    signature_blob: [u8; 80],
+    signature_len: u8,
+    attempt_index: u8,
+    round_id: [u8; 32],
+    operator_attestations: [Option<[u8; 64]>; 5],
+) -> CompletedSignature {
+    CompletedSignature {
+        signature_format,
+        signature_blob,
+        signature_len,
+        attempt_index,
+        round_id,
+        operator_attestations,
+    }
+}
