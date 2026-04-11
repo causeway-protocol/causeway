@@ -40,6 +40,18 @@ pub struct RequestCreated {
 }
 
 #[event]
+pub struct RequestCompleted {
+    pub signing_request: Pubkey,
+    pub vault: Pubkey,
+    pub attempt_index: u8,
+    pub participating_operators: [bool; 5],
+    pub signature_format: crate::state::SignatureFormat,
+    pub signature_blob: [u8; 80],
+    pub signature_len: u8,
+    pub completed_slot: u64,
+}
+
+#[event]
 pub struct VaultPaused {
     pub vault: Pubkey,
     pub paused_reason: PauseReason,

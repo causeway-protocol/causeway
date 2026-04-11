@@ -14,7 +14,9 @@
 use anchor_lang::prelude::*;
 use anchor_lang::solana_program::sysvar::instructions as sysvar_instructions;
 
+use crate::derivation_path::{compute_payload_hash, compute_round_id, CompletePayloadInputs};
 use crate::errors::CausewayError;
+use crate::events::RequestCompleted;
 use crate::sig_verification::{parse_canonical_der_low_s, parse_ed25519_instruction};
 use crate::state::{
     CompletedSignature, RequestStatus, SignatureFormat, SigningRequest, Vault,
@@ -144,18 +146,55 @@ pub fn handler(
     // I7 — signature canonicality.
     validate_signature_canonicality(signature_format, &signature_blob, signature_len)?;
 
-    // I1 — locate the three Ed25519 verification instructions immediately
-    // preceding `complete_signing` in this transaction. Reading the
-    // instructions sysvar guarantees that the runtime executed those
-    // instructions successfully (otherwise the transaction would have
-    // aborted before reaching us), so we treat the parsed pubkey/message/
-    // signature triple as authoritative for the I4 check below.
+    // round_id binding — argument MUST equal the canonical formula over the
+    // (request, attempt, bitmask, sighash, path-hash) tuple.
+    let req_pda_bytes = ctx.accounts.signing_request.key().to_bytes();
+    let expected_round_id = compute_round_id(
+        &req_pda_bytes,
+        attempt_index,
+        &participating_operators,
+        &ctx.accounts.signing_request.sighash_to_sign,
+        &ctx.accounts.signing_request.derivation_path_hash,
+    );
+    require!(
+        expected_round_id == round_id,
+        CausewayError::RoundIdMismatch
+    );
+
+    // I4 — canonical payload_hash construction. Every operator's Ed25519
+    // attestation MUST sign exactly this hash.
+    let zero_dest = [0u8; 32];
+    let dest_for_hash = ctx
+        .accounts
+        .signing_request
+        .destination_address_hash
+        .unwrap_or(zero_dest);
+    let vault_bytes = ctx.accounts.vault.key().to_bytes();
+    let tenant_bytes = ctx.accounts.signing_request.tenant.to_bytes();
+    let payload_hash = compute_payload_hash(&CompletePayloadInputs {
+        signing_request_pda: &req_pda_bytes,
+        vault: &vault_bytes,
+        tenant: &tenant_bytes,
+        derivation_path_hash: &ctx.accounts.signing_request.derivation_path_hash,
+        sighash_kind: ctx.accounts.signing_request.sighash_kind as u8,
+        sighash_to_sign: &ctx.accounts.signing_request.sighash_to_sign,
+        signature_format: signature_format as u8,
+        attempt_index,
+        participating: &participating_operators,
+        round_id: &round_id,
+        is_rotation_drain: ctx.accounts.signing_request.is_rotation_drain,
+        destination_address_hash: &dest_for_hash,
+        signature_blob: &signature_blob[..signature_len as usize],
+    });
+
+    // I1 — three Ed25519 verification instructions in positions n-3, n-2,
+    // n-1 must (a) be Ed25519Program, (b) be signed by the selected
+    // operators in ascending index order, (c) carry our payload_hash as
+    // their message, (d) match operator_attestations[i].
     let ix_sysvar = &ctx.accounts.instructions;
     let n = sysvar_instructions::load_current_index_checked(ix_sysvar)? as i64;
     require!(n >= 3, CausewayError::Ed25519InstructionsMisplaced);
 
-    // The 3 selected operators in ascending index order. attestations[i]
-    // is Some(_) for those positions and None otherwise.
     let mut selected_indices: [usize; 3] = [0; 3];
     let mut k = 0usize;
     for (i, &b) in participating_operators.iter().enumerate() {
@@ -182,11 +221,49 @@ pub fn handler(
             view.pubkey == expected_signer.as_ref(),
             CausewayError::OperatorPubkeyMismatch
         );
-        // The message-equals-payload-hash check lands in the next commit
-        // alongside the canonical payload_hash construction.
-        let _ = view.message;
-        let _ = view.signature;
+        require!(
+            view.message == payload_hash.as_ref(),
+            CausewayError::AttestationPayloadMismatch
+        );
+        // The attestation envelope already matched the bitmask via
+        // `validate_participating_bitmask`; cross-check the bytes too so
+        // the on-chain stored attestation array agrees with what the
+        // sysvar saw.
+        let stored = operator_attestations[selected_indices[j]]
+            .ok_or(error!(CausewayError::OperatorAttestationMissingForBitmaskSlot))?;
+        require!(
+            view.signature == stored.as_ref(),
+            CausewayError::AttestationPayloadMismatch
+        );
     }
+
+    // All checks passed — flip Pending → Completed atomically.
+    let completed_slot = Clock::get()?.slot;
+    let request_pda = ctx.accounts.signing_request.key();
+    let vault_pda = ctx.accounts.vault.key();
+    let req = &mut ctx.accounts.signing_request;
+    req.status = RequestStatus::Completed;
+    req.participating_operators = participating_operators;
+    req.completed_slot = Some(completed_slot);
+    req.completed_signature = Some(build_completed_signature(
+        signature_format,
+        signature_blob,
+        signature_len,
+        attempt_index,
+        round_id,
+        operator_attestations,
+    ));
+
+    emit!(RequestCompleted {
+        signing_request: request_pda,
+        vault: vault_pda,
+        attempt_index,
+        participating_operators,
+        signature_format,
+        signature_blob,
+        signature_len,
+        completed_slot,
+    });
 
     // Subsequent commits layer in:
     //   * bitmask validation
@@ -196,25 +273,10 @@ pub fn handler(
     //   * payload_hash + Ed25519 sysvar verification
     //   * state mutation + RequestCompleted event
 
-    // For now stamp just enough to keep the account well-formed during the
-    // incremental build-out. The state transition lands once the
-    // verification pipeline is complete.
-    let _ = (
-        participating_operators,
-        attempt_index,
-        round_id,
-        signature_format,
-        signature_blob,
-        signature_len,
-        operator_attestations,
-    );
-
     Ok(())
 }
 
-/// Helper used by future commits — assemble a populated `CompletedSignature`
-/// once all checks pass.
-#[allow(dead_code)]
+/// Assemble a populated `CompletedSignature` once all checks pass.
 fn build_completed_signature(
     signature_format: SignatureFormat,
     signature_blob: [u8; 80],
