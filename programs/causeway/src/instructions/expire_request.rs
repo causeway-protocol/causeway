@@ -28,14 +28,28 @@ pub struct ExpireRequest<'info> {
     pub rent_payer: AccountInfo<'info>,
 }
 
-pub fn handler(ctx: Context<ExpireRequest>) -> Result<()> {
-    let req = &ctx.accounts.signing_request;
+/// Pure-logic predicate: a Pending request whose deadline has passed may
+/// be expired. Extracted so unit tests can drive every rejection path.
+pub fn validate_expire(
+    status: RequestStatus,
+    current_slot: u64,
+    deadline_slot: u64,
+) -> Result<()> {
     require!(
-        req.status == RequestStatus::Pending,
+        status == RequestStatus::Pending,
         CausewayError::RequestNotPending
     );
+    require!(
+        current_slot > deadline_slot,
+        CausewayError::DeadlineNotReached
+    );
+    Ok(())
+}
+
+pub fn handler(ctx: Context<ExpireRequest>) -> Result<()> {
+    let req = &ctx.accounts.signing_request;
     let now = Clock::get()?.slot;
-    require!(now > req.deadline_slot, CausewayError::DeadlineNotReached);
+    validate_expire(req.status, now, req.deadline_slot)?;
 
     emit!(RequestExpired {
         signing_request: req.key(),
