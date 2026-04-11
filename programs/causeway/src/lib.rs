@@ -77,6 +77,10 @@ pub mod causeway {
         instructions::unpause_vault::handler(ctx)
     }
 
+    pub fn expire_request(ctx: Context<ExpireRequest>) -> Result<()> {
+        instructions::expire_request::handler(ctx)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn complete_signing(
         ctx: Context<CompleteSigning>,

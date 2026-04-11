@@ -105,4 +105,10 @@ pub enum CausewayError {
     SignaturePaddingNotZero,
     #[msg("Signature length is invalid for the declared signature format")]
     InvalidSignatureLength,
+
+    // ---- expire_request (CWY-004) ----
+    #[msg("Signing request deadline has not yet been reached")]
+    DeadlineNotReached,
+    #[msg("Closing destination must equal the original rent payer")]
+    RentRefundDestinationMismatch,
 }

@@ -52,6 +52,17 @@ pub struct RequestCompleted {
 }
 
 #[event]
+pub struct RequestExpired {
+    pub signing_request: Pubkey,
+    pub vault: Pubkey,
+    pub tenant: Pubkey,
+    pub derivation_path_hash: [u8; 32],
+    pub sighash_to_sign: [u8; 32],
+    pub deadline_slot: u64,
+    pub expired_slot: u64,
+}
+
+#[event]
 pub struct VaultPaused {
     pub vault: Pubkey,
     pub paused_reason: PauseReason,
