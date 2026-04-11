@@ -18,6 +18,27 @@ use crate::state::{
     CompletedSignature, RequestStatus, SignatureFormat, SigningRequest, Vault,
 };
 
+/// Validate the 3-of-5 participating bitmask and the per-slot Ed25519
+/// attestation envelope. The attestation array must be `Some(_)` exactly at
+/// the bitmask's `true` positions.
+pub fn validate_participating_bitmask(
+    participating: &[bool; 5],
+    attestations: &[Option<[u8; 64]>; 5],
+    expected_count: u8,
+) -> Result<()> {
+    let count: u8 = participating.iter().filter(|b| **b).count() as u8;
+    require!(
+        count == expected_count,
+        CausewayError::InvalidParticipatingBitmask
+    );
+    for i in 0..5 {
+        if participating[i] != attestations[i].is_some() {
+            return err!(CausewayError::OperatorAttestationMissingForBitmaskSlot);
+        }
+    }
+    Ok(())
+}
+
 #[derive(Accounts)]
 pub struct CompleteSigning<'info> {
     #[account(
@@ -53,6 +74,13 @@ pub fn handler(
         ctx.accounts.signing_request.status == RequestStatus::Pending,
         CausewayError::RequestNotPending
     );
+
+    // Bitmask + attestation envelope.
+    validate_participating_bitmask(
+        &participating_operators,
+        &operator_attestations,
+        ctx.accounts.vault.k_sig,
+    )?;
 
     // Subsequent commits layer in:
     //   * bitmask validation
