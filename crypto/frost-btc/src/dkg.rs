@@ -12,6 +12,9 @@ use frost_secp256k1_tr as frost;
 use frost::keys::dkg as frost_dkg;
 use frost::Identifier;
 use rand::rngs::OsRng;
+use rand::{CryptoRng, RngCore};
+use rand_chacha::ChaCha20Rng;
+use rand_core::SeedableRng;
 use thiserror::Error;
 
 use crate::transcript::{
@@ -60,7 +63,37 @@ pub fn run_in_process_dkg(
     min_signers: u16,
     max_signers: u16,
 ) -> Result<DkgOutcome, DkgError> {
-    let mut rng = OsRng;
+    run_in_process_dkg_with_rng(asset, epoch, min_signers, max_signers, &mut OsRng)
+}
+
+/// Seedable variant for reproducibility tests (T-024-B).
+///
+/// Two runs with the same seed produce **byte-identical** transcripts —
+/// verifying that the only randomness in the ceremony is the RNG we feed
+/// into FROST and that nothing is sneaking in via system clocks or IDs.
+/// (The `completed_at` field is fixed at zero in this path so wall-clock
+/// time doesn't pollute the hash.)
+pub fn run_in_process_dkg_seeded(
+    asset: &str,
+    epoch: u32,
+    min_signers: u16,
+    max_signers: u16,
+    seed: [u8; 32],
+) -> Result<DkgOutcome, DkgError> {
+    let mut rng = ChaCha20Rng::from_seed(seed);
+    let mut outcome = run_in_process_dkg_with_rng(asset, epoch, min_signers, max_signers, &mut rng)?;
+    // Zero the wall-clock timestamp so reproducibility holds across machines.
+    outcome.transcript.completed_at = 0;
+    Ok(outcome)
+}
+
+fn run_in_process_dkg_with_rng<R: RngCore + CryptoRng>(
+    asset: &str,
+    epoch: u32,
+    min_signers: u16,
+    max_signers: u16,
+    rng: &mut R,
+) -> Result<DkgOutcome, DkgError> {
 
     // Round 1: each participant emits a "round-1 package" (public
     // commitment) and keeps round-1 secret material locally.
@@ -69,7 +102,7 @@ pub fn run_in_process_dkg(
 
     for i in 1..=max_signers {
         let id = Identifier::try_from(i).map_err(|_| DkgError::BadIdentifier(i))?;
-        let (secret, public) = frost_dkg::part1(id, max_signers, min_signers, &mut rng)?;
+        let (secret, public) = frost_dkg::part1(id, max_signers, min_signers, &mut *rng)?;
         round1_secrets.insert(id, secret);
         round1_packages.insert(id, public);
     }

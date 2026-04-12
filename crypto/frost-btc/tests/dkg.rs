@@ -10,7 +10,7 @@
 //!     between two runs that produce different secrets but identical
 //!     metadata).
 
-use causeway_frost_btc::dkg::run_in_process_dkg;
+use causeway_frost_btc::dkg::{run_in_process_dkg, run_in_process_dkg_seeded};
 use causeway_frost_btc::sign::sign_in_process;
 
 #[test]
@@ -57,6 +57,28 @@ fn dkg_transcript_hash_is_well_formed() {
     let h = outcome.transcript.dkg_transcript_hash();
     assert_eq!(h.len(), 32);
     assert_ne!(h, [0u8; 32], "transcript hash must not be all-zero");
+}
+
+/// T-024-B — running the same DKG with the same RNG seed produces an
+/// identical transcript hash. Different seeds → different hash.
+#[test]
+fn t_024_b_transcript_hash_reproducible_with_same_seed() {
+    let seed_a = [0x42u8; 32];
+    let seed_b = [0x99u8; 32];
+
+    let a1 = run_in_process_dkg_seeded("Btc", 1, 3, 5, seed_a).unwrap();
+    let a2 = run_in_process_dkg_seeded("Btc", 1, 3, 5, seed_a).unwrap();
+    assert_eq!(
+        a1.transcript.dkg_transcript_hash(),
+        a2.transcript.dkg_transcript_hash(),
+        "same seed must yield identical transcript hash"
+    );
+    let b = run_in_process_dkg_seeded("Btc", 1, 3, 5, seed_b).unwrap();
+    assert_ne!(
+        a1.transcript.dkg_transcript_hash(),
+        b.transcript.dkg_transcript_hash(),
+        "different seed must yield different transcript hash"
+    );
 }
 
 /// T-024-D — two of the five participants is below the 3-of-5 threshold
