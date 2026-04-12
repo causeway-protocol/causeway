@@ -59,6 +59,29 @@ fn dkg_transcript_hash_is_well_formed() {
     assert_ne!(h, [0u8; 32], "transcript hash must not be all-zero");
 }
 
+/// T-024-D — two of the five participants is below the 3-of-5 threshold
+/// and must fail. The harness function rejects up front; if a caller goes
+/// around the harness check, FROST's own aggregate step would still
+/// reject the result.
+#[test]
+fn t_024_d_two_of_five_signing_rejected() {
+    let outcome = run_in_process_dkg("Btc", 1, 3, 5).expect("DKG");
+    let signers: Vec<_> = outcome
+        .shares
+        .iter()
+        .take(2)
+        .map(|s| (s.key_package.clone(), s.public_key_package.clone()))
+        .collect();
+    assert_eq!(signers.len(), 2);
+
+    let message = b"causeway:t-024-d-test-payload-32-bytes-pad__";
+    let result = sign_in_process(&signers, 3, message);
+    assert!(matches!(
+        result,
+        Err(causeway_frost_btc::sign::SignError::InsufficientSigners { got: 2, need: 3 })
+    ));
+}
+
 /// T-024-C — three of the five participants must be able to produce a
 /// valid 64-byte BIP-340 Schnorr signature against the shared verifying key.
 #[test]
