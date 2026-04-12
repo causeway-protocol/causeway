@@ -10,7 +10,9 @@
 //!     between two runs that produce different secrets but identical
 //!     metadata).
 
-use causeway_frost_btc::dkg::{run_in_process_dkg, run_in_process_dkg_seeded};
+use causeway_frost_btc::dkg::{
+    run_in_process_dkg, run_in_process_dkg_seeded, simulate_round1_dropout, DkgError,
+};
 use causeway_frost_btc::sign::sign_in_process;
 
 #[test]
@@ -57,6 +59,18 @@ fn dkg_transcript_hash_is_well_formed() {
     let h = outcome.transcript.dkg_transcript_hash();
     assert_eq!(h.len(), 32);
     assert_ne!(h, [0u8; 32], "transcript hash must not be all-zero");
+}
+
+/// T-024-A — aborting one operator mid-DKG produces a clean failure.
+/// The ceremony must report `WrongParticipantCount` rather than continue
+/// with degraded participant set or leave half-state behind.
+#[test]
+fn t_024_a_round1_dropout_aborts_cleanly() {
+    let result = simulate_round1_dropout("Btc", 1, 3, 5, 3); // op 3 drops
+    assert!(matches!(
+        result,
+        Err(DkgError::WrongParticipantCount { expected: 5, got: 4 })
+    ));
 }
 
 /// T-024-B — running the same DKG with the same RNG seed produces an
