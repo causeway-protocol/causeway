@@ -192,3 +192,14 @@ fn chrono_now() -> i64 {
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
 }
+
+/// Convenience: produce hex-encoded `dkg_transcript_hash` and
+/// `operator_dkg_commitments_hash` from an outcome. The pair is what
+/// `register_derived_key` consumes in Path B/C and what the coordinator
+/// records in the audit log even in Path A.
+pub fn outcome_audit_hashes(outcome: &DkgOutcome) -> (String, String) {
+    (
+        hex::encode(outcome.transcript.dkg_transcript_hash()),
+        hex::encode(outcome.transcript.operator_dkg_commitments_hash()),
+    )
+}
