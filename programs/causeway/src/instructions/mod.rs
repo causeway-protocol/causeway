@@ -1,5 +1,6 @@
 //! Causeway program instructions.
 
+pub mod begin_rotation;
 pub mod complete_signing;
 pub mod expire_request;
 pub mod initialize_protocol_config;
@@ -8,6 +9,7 @@ pub mod pause_vault;
 pub mod request_signing;
 pub mod unpause_vault;
 
+pub use begin_rotation::*;
 pub use complete_signing::*;
 pub use expire_request::*;
 pub use initialize_protocol_config::*;

@@ -81,6 +81,14 @@ pub mod causeway {
         instructions::expire_request::handler(ctx)
     }
 
+    pub fn begin_rotation(
+        ctx: Context<BeginRotation>,
+        next_epoch: u32,
+        destination_address_hash: [u8; 32],
+    ) -> Result<()> {
+        instructions::begin_rotation::handler(ctx, next_epoch, destination_address_hash)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn complete_signing(
         ctx: Context<CompleteSigning>,

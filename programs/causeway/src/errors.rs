@@ -111,4 +111,14 @@ pub enum CausewayError {
     DeadlineNotReached,
     #[msg("Closing destination must equal the original rent payer")]
     RentRefundDestinationMismatch,
+
+    // ---- begin_rotation / finalize_rotation (CWY-007 / CWY-008) ----
+    #[msg("Rotation drain authority must be a Solana program account")]
+    RotationDrainAuthorityMustBeProgram,
+    #[msg("Vault is already in the Rotating state")]
+    VaultAlreadyRotating,
+    #[msg("next_epoch must equal vault.epoch + 1")]
+    RotationEpochMismatch,
+    #[msg("Vault must be in the Rotating state for this instruction")]
+    VaultNotRotating,
 }
