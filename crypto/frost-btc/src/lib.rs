@@ -19,4 +19,5 @@
 //! is produced.
 
 pub mod dkg;
+pub mod sign;
 pub mod transcript;

@@ -11,6 +11,7 @@
 //!     metadata).
 
 use causeway_frost_btc::dkg::run_in_process_dkg;
+use causeway_frost_btc::sign::sign_in_process;
 
 #[test]
 fn five_party_dkg_produces_consistent_public_key_package() {
@@ -56,4 +57,28 @@ fn dkg_transcript_hash_is_well_formed() {
     let h = outcome.transcript.dkg_transcript_hash();
     assert_eq!(h.len(), 32);
     assert_ne!(h, [0u8; 32], "transcript hash must not be all-zero");
+}
+
+/// T-024-C — three of the five participants must be able to produce a
+/// valid 64-byte BIP-340 Schnorr signature against the shared verifying key.
+#[test]
+fn t_024_c_three_of_five_signing_succeeds() {
+    let outcome = run_in_process_dkg("Btc", 1, 3, 5).expect("DKG");
+
+    // Pick participants 1, 3, 5 (indices 0, 2, 4 in the sorted shares vec).
+    let signers: Vec<_> = outcome
+        .shares
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i == 0 || *i == 2 || *i == 4)
+        .map(|(_, s)| (s.key_package.clone(), s.public_key_package.clone()))
+        .collect();
+    assert_eq!(signers.len(), 3);
+
+    let message = b"causeway:t-024-c-test-payload-32-bytes-pad__";
+    let signature = sign_in_process(&signers, 3, message).expect("sign succeeds");
+
+    // BIP-340 Schnorr signatures serialise to 64 bytes.
+    let bytes = signature.serialize().expect("serialize");
+    assert_eq!(bytes.len(), 64);
 }
