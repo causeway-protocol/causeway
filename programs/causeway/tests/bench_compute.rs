@@ -111,7 +111,45 @@ fn bench_complete_signing_pipeline_schnorr64() {
     println!(
         "[bench] Schnorr64 verification pipeline: {per_iter_us:.2} µs/iter (host CPU; not SBF CU)"
     );
-    // Sanity ceiling — if the host pipeline takes >1ms per iter, something
-    // is wrong. The actual SBF compute is bounded separately.
+    assert!(per_iter_us < 1000.0, "host pipeline too slow: {per_iter_us}µs");
+}
+
+#[test]
+fn bench_complete_signing_pipeline_ecdsa_der() {
+    // Build a canonical 70-byte DER signature with low-S r and s.
+    let mut blob = [0u8; 80];
+    blob[0] = 0x30;
+    blob[1] = 0x44;
+    // r: 32-byte INTEGER, value 0x10..0x01 (high bit unset)
+    blob[2] = 0x02;
+    blob[3] = 0x20;
+    blob[4] = 0x10;
+    blob[35] = 0x01;
+    // s: 32-byte INTEGER, similarly small
+    blob[36] = 0x02;
+    blob[37] = 0x20;
+    blob[38] = 0x10;
+    blob[69] = 0x02;
+    let elapsed = run_verification_loop(SignatureFormat::EcdsaDer, &blob, 70, 1000);
+    let per_iter_us = elapsed.as_micros() as f64 / 1000.0;
+    println!(
+        "[bench] EcdsaDer verification pipeline: {per_iter_us:.2} µs/iter (host CPU; not SBF CU)"
+    );
+    assert!(per_iter_us < 1000.0, "host pipeline too slow: {per_iter_us}µs");
+}
+
+#[test]
+fn bench_complete_signing_pipeline_ecdsa_recoverable() {
+    let mut blob = [0u8; 80];
+    blob[0] = 0x10;
+    blob[31] = 0x01;
+    blob[32] = 0x10;
+    blob[63] = 0x02;
+    blob[64] = 1; // valid parity
+    let elapsed = run_verification_loop(SignatureFormat::EcdsaRecoverable65, &blob, 65, 1000);
+    let per_iter_us = elapsed.as_micros() as f64 / 1000.0;
+    println!(
+        "[bench] EcdsaRecoverable65 verification pipeline: {per_iter_us:.2} µs/iter (host CPU; not SBF CU)"
+    );
     assert!(per_iter_us < 1000.0, "host pipeline too slow: {per_iter_us}µs");
 }
