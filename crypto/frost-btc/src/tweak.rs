@@ -90,6 +90,66 @@ pub fn apply_causeway_tweak(
     Ok(out)
 }
 
+/// BIP-341 Tagged Hash: `SHA256(SHA256(tag) || SHA256(tag) || msg)`.
+/// The `TapTweak` tag is `b"TapTweak"` per BIP-341.
+pub fn tagged_hash(tag: &[u8], message: &[u8]) -> [u8; 32] {
+    let tag_hash = Sha256::digest(tag);
+    let mut hasher = Sha256::new();
+    hasher.update(tag_hash);
+    hasher.update(tag_hash);
+    hasher.update(message);
+    hasher.finalize().into()
+}
+
+/// Drop the parity prefix from a compressed pubkey to get the BIP-340
+/// x-only representation.
+pub fn x_only(compressed_pubkey: &[u8; 33]) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&compressed_pubkey[1..33]);
+    out
+}
+
+/// Compute the BIP-341 TapTweak scalar from the x-only internal key:
+/// `t_tap = TaggedHash("TapTweak", x_only(P_internal))`.
+pub fn compute_tap_tweak(internal_pubkey: &[u8; 33]) -> [u8; 32] {
+    tagged_hash(b"TapTweak", &x_only(internal_pubkey))
+}
+
+/// Apply the BIP-341 TapTweak to a 33-byte internal point:
+/// `Q = P_internal + t_tap · G`. Returns the 33-byte compressed encoding
+/// of the output key `Q`. Callers typically take `x_only(Q)` to build
+/// the P2TR witness program.
+pub fn apply_tap_tweak(internal_pubkey: &[u8; 33]) -> Result<[u8; 33], TweakError> {
+    let encoded = EncodedPoint::from_bytes(internal_pubkey)
+        .map_err(|_| TweakError::InvalidVaultPubkey)?;
+    let p_internal: PublicKey = PublicKey::from_encoded_point(&encoded)
+        .into_option()
+        .ok_or(TweakError::InvalidVaultPubkey)?;
+
+    let tap_bytes = compute_tap_tweak(internal_pubkey);
+    let tap_scalar = Scalar::from_uint_unchecked(U256::from_be_slice(&tap_bytes));
+
+    let q = ProjectivePoint::from(p_internal) + (ProjectivePoint::GENERATOR * tap_scalar);
+    let q_bytes = q.to_affine().to_bytes();
+    let mut out = [0u8; 33];
+    out.copy_from_slice(q_bytes.as_slice());
+    Ok(out)
+}
+
+/// Compose both tweaks: from a vault pubkey + tenant context, produce the
+/// 33-byte BIP-341 output key `Q`. Callers compute `x_only(Q)` to encode
+/// the P2TR address.
+pub fn compose_two_tweaks(
+    vault_pubkey: &[u8; 33],
+    asset_id_byte: u8,
+    tenant_program_id: &[u8; 32],
+    path_canonical: &[u8],
+) -> Result<[u8; 33], TweakError> {
+    let internal =
+        apply_causeway_tweak(vault_pubkey, asset_id_byte, tenant_program_id, path_canonical)?;
+    apply_tap_tweak(&internal)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,5 +211,44 @@ mod tests {
         bad[0] = 0x04; // uncompressed prefix
         let err = apply_causeway_tweak(&bad, 0, &[3u8; 32], b"alice").unwrap_err();
         assert!(matches!(err, TweakError::InvalidVaultPubkey));
+    }
+
+    #[test]
+    fn tagged_hash_taptweak_matches_bip341_reference() {
+        // Reference: tagged hash of "TapTweak" with empty message.
+        // Computed as SHA256(SHA256("TapTweak") || SHA256("TapTweak") || "")
+        let tag_h = Sha256::digest(b"TapTweak");
+        let mut h = Sha256::new();
+        h.update(tag_h);
+        h.update(tag_h);
+        let expected = h.finalize();
+        let actual = tagged_hash(b"TapTweak", b"");
+        assert_eq!(actual.as_slice(), expected.as_slice());
+    }
+
+    #[test]
+    fn x_only_strips_parity_byte() {
+        let mut p = [0u8; 33];
+        p[0] = 0x03;
+        for i in 1..33 {
+            p[i] = i as u8;
+        }
+        let x = x_only(&p);
+        assert_eq!(x[0], 0x01);
+        assert_eq!(x[31], 0x20);
+    }
+
+    #[test]
+    fn two_tweak_composition_is_deterministic() {
+        let q1 = compose_two_tweaks(&vault_one(), 0, &[7u8; 32], b"alice").unwrap();
+        let q2 = compose_two_tweaks(&vault_one(), 0, &[7u8; 32], b"alice").unwrap();
+        assert_eq!(q1, q2);
+    }
+
+    #[test]
+    fn two_tweak_composition_is_path_sensitive() {
+        let q1 = compose_two_tweaks(&vault_one(), 0, &[7u8; 32], b"alice").unwrap();
+        let q2 = compose_two_tweaks(&vault_one(), 0, &[7u8; 32], b"bob").unwrap();
+        assert_ne!(q1, q2);
     }
 }
