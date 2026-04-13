@@ -1,0 +1,91 @@
+syntax = "proto3";
+
+// Coordinator ↔ operator messages for the FROST-secp256k1-Taproot signing
+// round. Lives alongside the crate's Rust types because the wire format
+// for round-1 commitments and round-2 shares is opaque to the network
+// layer — we round-trip the `frost-secp256k1-tr` library's own
+// `serialize`/`deserialize` blobs.
+
+package causeway.frost_btc.v1;
+
+// Identifier for one signing round. SHA-256 over the canonical
+// `(request_pda, attempt_index, bitmask, sighash, derivation_path_hash)`
+// tuple. Operators use this to deduplicate dispatches from concurrent
+// coordinators.
+message RoundId {
+  bytes bytes = 1; // 32 bytes
+}
+
+message BeginSigningRoundRequest {
+  RoundId round_id = 1;
+  uint32 attempt_index = 2;        // 0..=MAX_RETRIES
+  bytes signing_request_pda = 3;   // 32 bytes
+  uint32 participating_operators_bitmask = 4; // low 7 bits set per M1 5-of-7
+  bytes sighash_to_sign = 5;       // 32 bytes
+  bytes derivation_path_canonical = 6; // ≤ 133 bytes
+  string asset = 7;                // "Btc" | "Eth" | "ZecT"
+  uint32 sighash_kind = 8;         // matches the on-chain enum discriminant
+}
+
+message Round1Commitment {
+  uint32 participant_index = 1; // 1..=N_OP
+  bytes commitment_bytes = 2;   // frost::round1::SigningCommitments::serialize
+}
+
+message SubmitRound1CommitmentsRequest {
+  RoundId round_id = 1;
+  repeated Round1Commitment commitments = 2;
+}
+
+message Round2Share {
+  uint32 participant_index = 1;
+  bytes share_bytes = 2; // frost::round2::SignatureShare::serialize
+}
+
+message SubmitRound2SharesRequest {
+  RoundId round_id = 1;
+  // Each share addressed to this operator. With FROST the round-2 shares
+  // aren't recipient-specific, so this is effectively the full set; the
+  // field name reflects the operator's view of "shares I am to consume".
+  repeated Round2Share shares_addressed_to_me = 2;
+}
+
+// ---- Responses -----------------------------------------------------
+
+enum BeginSigningRoundOutcome {
+  ACCEPTED = 0;
+  ROUND_CONFLICT = 1;       // another round is already locked in for this PDA
+  ON_CHAIN_MISMATCH = 2;    // RPC validation against the SigningRequest failed
+  BAD_ATTEMPT_INDEX = 3;    // not the expected attempt_index for this PDA
+}
+
+message BeginSigningRoundResponse {
+  BeginSigningRoundOutcome outcome = 1;
+  RoundId existing_round_id = 2;     // populated only when outcome=ROUND_CONFLICT
+  // Whether the operator has already entered cryptographic state (round-1
+  // nonces generated). Coordinators use this to decide whether the
+  // pre-commit lex-tiebreak rule still applies.
+  bool pre_commit_state = 3;
+  Round1Commitment my_round1_commitment = 4; // populated when accepted
+}
+
+message SubmitRound1CommitmentsResponse {
+  bool accepted = 1;
+  RoundId existing_round_id = 2;     // on rejection
+}
+
+message SubmitRound2SharesResponse {
+  bool accepted = 1;
+  Round2Share my_share = 2;          // operator's own contribution
+  RoundId existing_round_id = 3;     // on rejection
+  // If the underlying round-2 verification surfaces a misbehaving
+  // participant, this populates their participant_index. Coordinator
+  // excludes them and increments attempt_index.
+  uint32 identifiable_abort_index = 4;
+}
+
+service OperatorSigning {
+  rpc BeginSigningRound(BeginSigningRoundRequest) returns (BeginSigningRoundResponse);
+  rpc SubmitRound1Commitments(SubmitRound1CommitmentsRequest) returns (SubmitRound1CommitmentsResponse);
+  rpc SubmitRound2Shares(SubmitRound2SharesRequest) returns (SubmitRound2SharesResponse);
+}
