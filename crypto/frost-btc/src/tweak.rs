@@ -103,6 +103,16 @@ pub fn tagged_hash(tag: &[u8], message: &[u8]) -> [u8; 32] {
 
 /// Drop the parity prefix from a compressed pubkey to get the BIP-340
 /// x-only representation.
+///
+/// Note on parity: BIP-340 signatures are computed against the **even-y**
+/// representative of the x-coordinate. If the internal key `P_internal`
+/// has odd y, signing requires negating the secret key. That negation is
+/// a property of the *signing* path — `frost-secp256k1-tr`'s native
+/// Taproot tweak interface handles it for us via the per-operator share
+/// transformation. For *address derivation* (this function), only the
+/// 32-byte x is observable, so even-y vs odd-y produce identical
+/// addresses. Verifiers reconstruct the lifted-x point from the
+/// x-only key during signature check.
 pub fn x_only(compressed_pubkey: &[u8; 33]) -> [u8; 32] {
     let mut out = [0u8; 32];
     out.copy_from_slice(&compressed_pubkey[1..33]);
@@ -243,6 +253,25 @@ mod tests {
         let q1 = compose_two_tweaks(&vault_one(), 0, &[7u8; 32], b"alice").unwrap();
         let q2 = compose_two_tweaks(&vault_one(), 0, &[7u8; 32], b"alice").unwrap();
         assert_eq!(q1, q2);
+    }
+
+    #[test]
+    fn x_only_collapses_parity() {
+        // Two compressed points with the same x but opposite parities
+        // collapse to the same x-only encoding. This is the property
+        // BIP-340 verifiers exploit when reconstructing the lifted-x
+        // point from a Taproot output script.
+        let mut even_p = [0u8; 33];
+        even_p[0] = 0x02;
+        for i in 1..33 {
+            even_p[i] = i as u8;
+        }
+        let mut odd_p = [0u8; 33];
+        odd_p[0] = 0x03;
+        for i in 1..33 {
+            odd_p[i] = i as u8;
+        }
+        assert_eq!(x_only(&even_p), x_only(&odd_p));
     }
 
     #[test]
