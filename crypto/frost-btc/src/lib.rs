@@ -18,6 +18,7 @@
 //! gets signed, this crate is the source of truth for *how* the signature
 //! is produced.
 
+pub mod address;
 pub mod dkg;
 pub mod sign;
 pub mod transcript;
