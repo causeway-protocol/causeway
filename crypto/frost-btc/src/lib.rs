@@ -19,6 +19,7 @@
 //! is produced.
 
 pub mod address;
+pub mod broadcast;
 pub mod dkg;
 pub mod sighash;
 pub mod sign;
