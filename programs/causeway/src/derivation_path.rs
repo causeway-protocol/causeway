@@ -70,13 +70,14 @@ pub fn derivation_path_hash(canonical: &Canonical) -> [u8; 32] {
     hash(&canonical.bytes[..canonical.len as usize]).to_bytes()
 }
 
-/// Encode the 5-bool participating-operators bitmask as a single byte.
+/// Encode the 7-bool participating-operators bitmask as a single byte.
 ///
 /// Bit `i` (LSB-first) is set iff operator `i` participates. Coordinator
 /// and program agree on this layout because the byte is a load-bearing
 /// input to `round_id` and `payload_hash` and must be byte-identical
-/// across every implementation.
-pub fn participating_operators_to_byte(bits: &[bool; 5]) -> u8 {
+/// across every implementation. The high bit (bit 7) is always zero in
+/// the M1 5-of-7 freeze; reserved for future relaxation in M5+.
+pub fn participating_operators_to_byte(bits: &[bool; 7]) -> u8 {
     let mut byte = 0u8;
     for (i, &b) in bits.iter().enumerate() {
         if b {
@@ -97,7 +98,7 @@ pub struct CompletePayloadInputs<'a> {
     pub sighash_to_sign: &'a [u8; 32],
     pub signature_format: u8,
     pub attempt_index: u8,
-    pub participating: &'a [bool; 5],
+    pub participating: &'a [bool; 7],
     pub round_id: &'a [u8; 32],
     pub is_rotation_drain: bool,
     pub destination_address_hash: &'a [u8; 32],
@@ -140,7 +141,7 @@ pub fn compute_payload_hash(inputs: &CompletePayloadInputs<'_>) -> [u8; 32] {
 pub fn compute_round_id(
     signing_request_pda: &[u8; 32],
     attempt_index: u8,
-    participating: &[bool; 5],
+    participating: &[bool; 7],
     sighash_to_sign: &[u8; 32],
     derivation_path_hash: &[u8; 32],
 ) -> [u8; 32] {
@@ -228,14 +229,20 @@ mod tests {
 
     #[test]
     fn participating_byte_packs_lsb_first() {
-        assert_eq!(participating_operators_to_byte(&[false; 5]), 0);
-        assert_eq!(participating_operators_to_byte(&[true, false, false, false, false]), 0b00001);
-        assert_eq!(participating_operators_to_byte(&[false, false, false, false, true]), 0b10000);
+        assert_eq!(participating_operators_to_byte(&[false; 7]), 0);
         assert_eq!(
-            participating_operators_to_byte(&[true, false, true, false, true]),
-            0b10101
+            participating_operators_to_byte(&[true, false, false, false, false, false, false]),
+            0b0000001
         );
-        assert_eq!(participating_operators_to_byte(&[true; 5]), 0b11111);
+        assert_eq!(
+            participating_operators_to_byte(&[false, false, false, false, false, false, true]),
+            0b1000000
+        );
+        assert_eq!(
+            participating_operators_to_byte(&[true, false, true, false, true, false, true]),
+            0b1010101
+        );
+        assert_eq!(participating_operators_to_byte(&[true; 7]), 0b1111111);
     }
 
     #[test]
@@ -248,7 +255,7 @@ mod tests {
         let round = [6u8; 32];
         let dest = [0u8; 32];
         let blob = [0xAAu8; 64];
-        let bitmask = [true, true, true, false, false];
+        let bitmask = [true, true, true, true, true, false, false];
 
         let mk = |attempt: u8, drain: bool| {
             let inputs = CompletePayloadInputs {
@@ -277,7 +284,7 @@ mod tests {
     #[test]
     fn round_id_is_deterministic_and_input_sensitive() {
         let pda = [0x11u8; 32];
-        let bitmask = [true, false, true, true, false];
+        let bitmask = [true, false, true, true, false, true, true];
         let sighash = [0x22u8; 32];
         let path_hash = [0x33u8; 32];
 

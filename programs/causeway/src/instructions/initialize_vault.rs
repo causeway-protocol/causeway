@@ -73,7 +73,7 @@ pub fn validate_init_params(
     asset: AssetId,
     epoch: u32,
     threshold_pubkey: &[u8; 33],
-    operator_set: &[Pubkey; 5],
+    operator_set: &[Pubkey; 7],
     k_sig: u8,
     n_op: u8,
     derivation_mode: DerivationMode,
@@ -120,7 +120,7 @@ pub fn handler(
     asset: AssetId,
     epoch: u32,
     threshold_pubkey: [u8; 33],
-    operator_set: [Pubkey; 5],
+    operator_set: [Pubkey; 7],
     k_sig: u8,
     n_op: u8,
     derivation_mode: DerivationMode,
@@ -174,7 +174,7 @@ pub fn handler(
 }
 
 /// O(n²) check is fine for n=5 and avoids any allocation on-chain.
-fn all_pairwise_distinct(set: &[Pubkey; 5]) -> bool {
+fn all_pairwise_distinct(set: &[Pubkey; 7]) -> bool {
     for i in 0..set.len() {
         for j in (i + 1)..set.len() {
             if set[i] == set[j] {

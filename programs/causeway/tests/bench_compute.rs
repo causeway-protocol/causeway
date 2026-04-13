@@ -55,20 +55,22 @@ fn run_verification_loop(format: SignatureFormat, blob: &[u8; 80], len: u8, iter
     let tenant = [0x33u8; 32];
     let sighash = [0x44u8; 32];
     let dest = [0u8; 32];
-    let bitmask = [true, false, true, true, false];
-    let attestations: [Option<[u8; 64]>; 5] = [
+    let bitmask = [true, false, true, true, false, true, true];
+    let attestations: [Option<[u8; 64]>; 7] = [
         Some([0xAAu8; 64]),
         None,
         Some([0xBBu8; 64]),
         Some([0xCCu8; 64]),
         None,
+        Some([0xDDu8; 64]),
+        Some([0xEEu8; 64]),
     ];
     let pubkey = [0x55u8; 32];
 
     let start = Instant::now();
     for _ in 0..iterations {
         // 1. Bitmask + attestation envelope.
-        validate_participating_bitmask(&bitmask, &attestations, 3).unwrap();
+        validate_participating_bitmask(&bitmask, &attestations, 5).unwrap();
         // 2. round_id.
         let round_id =
             compute_round_id(&pda, 0, &bitmask, &sighash, &path_hash);
@@ -88,12 +90,13 @@ fn run_verification_loop(format: SignatureFormat, blob: &[u8; 80], len: u8, iter
             destination_address_hash: &dest,
             signature_blob: &blob[..len as usize],
         });
-        // 4. Three Ed25519 instruction parses.
+        // 4. Five Ed25519 instruction parses (one per signing operator
+        // under the M1 5-of-7 freeze).
         let mut sig = [0u8; 64];
         sig[..32].copy_from_slice(&payload);
         sig[32..].copy_from_slice(&payload);
         let ix_data = build_ed25519_data(&pubkey, &sig, &payload);
-        for _ in 0..3 {
+        for _ in 0..5 {
             let _ = parse_ed25519_instruction(&ix_data).unwrap();
         }
         // 5. Per-format canonicality.

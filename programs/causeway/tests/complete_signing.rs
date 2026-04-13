@@ -37,57 +37,63 @@ fn dummy_sig(byte: u8) -> [u8; 64] {
 }
 
 #[test]
-fn happy_path_three_of_five_bitmask_with_matching_attestations() {
-    let bitmask = [true, false, true, false, true];
-    let mut atts: [Option<[u8; 64]>; 5] = [None, None, None, None, None];
+fn happy_path_five_of_seven_bitmask_with_matching_attestations() {
+    let bitmask = [true, false, true, false, true, true, true];
+    let mut atts: [Option<[u8; 64]>; 7] = [None, None, None, None, None, None, None];
     atts[0] = Some(dummy_sig(0xAA));
     atts[2] = Some(dummy_sig(0xBB));
     atts[4] = Some(dummy_sig(0xCC));
-    validate_participating_bitmask(&bitmask, &atts, 3).expect("ok");
+    atts[5] = Some(dummy_sig(0xDD));
+    atts[6] = Some(dummy_sig(0xEE));
+    validate_participating_bitmask(&bitmask, &atts, 5).expect("ok");
 }
 
 #[test]
-fn bitmask_with_two_trues_rejected_for_k3() {
-    let bitmask = [true, true, false, false, false];
-    let mut atts: [Option<[u8; 64]>; 5] = [None, None, None, None, None];
+fn bitmask_with_two_trues_rejected_for_k5() {
+    let bitmask = [true, true, false, false, false, false, false];
+    let mut atts: [Option<[u8; 64]>; 7] = [None, None, None, None, None, None, None];
     atts[0] = Some(dummy_sig(1));
     atts[1] = Some(dummy_sig(2));
-    let err = validate_participating_bitmask(&bitmask, &atts, 3).expect_err("count=2");
+    let err = validate_participating_bitmask(&bitmask, &atts, 5).expect_err("count=2");
     assert_code(err, E_INVALID_PARTICIPATING_BITMASK, "count=2");
 }
 
 #[test]
-fn bitmask_with_four_trues_rejected_for_k3() {
-    let bitmask = [true, true, true, true, false];
-    let mut atts: [Option<[u8; 64]>; 5] = [None, None, None, None, None];
+fn bitmask_with_four_trues_rejected_for_k5() {
+    let bitmask = [true, true, true, true, false, false, false];
+    let mut atts: [Option<[u8; 64]>; 7] = [None, None, None, None, None, None, None];
     for i in 0..4 {
         atts[i] = Some(dummy_sig(i as u8));
     }
-    let err = validate_participating_bitmask(&bitmask, &atts, 3).expect_err("count=4");
+    let err = validate_participating_bitmask(&bitmask, &atts, 5).expect_err("count=4");
     assert_code(err, E_INVALID_PARTICIPATING_BITMASK, "count=4");
 }
 
 #[test]
 fn attestation_missing_at_set_bit_rejected() {
-    let bitmask = [true, false, true, false, true];
-    let mut atts: [Option<[u8; 64]>; 5] = [None, None, None, None, None];
+    let bitmask = [true, false, true, false, true, true, true];
+    let mut atts: [Option<[u8; 64]>; 7] = [None, None, None, None, None, None, None];
     atts[0] = Some(dummy_sig(1));
     atts[4] = Some(dummy_sig(2));
+    atts[5] = Some(dummy_sig(3));
+    atts[6] = Some(dummy_sig(4));
     // index 2 set in bitmask but no attestation
-    let err = validate_participating_bitmask(&bitmask, &atts, 3).expect_err("missing att");
+    let err = validate_participating_bitmask(&bitmask, &atts, 5).expect_err("missing att");
     assert_code(err, E_OPERATOR_ATTESTATION_MISSING, "missing att");
 }
 
 #[test]
 fn extra_attestation_at_unset_bit_rejected() {
-    let bitmask = [true, false, true, false, true];
-    let mut atts: [Option<[u8; 64]>; 5] = [None, None, None, None, None];
+    let bitmask = [true, false, true, false, true, true, true];
+    let mut atts: [Option<[u8; 64]>; 7] = [None, None, None, None, None, None, None];
     atts[0] = Some(dummy_sig(1));
     atts[2] = Some(dummy_sig(2));
     atts[3] = Some(dummy_sig(3)); // extra — bit is false at index 3
     atts[4] = Some(dummy_sig(4));
-    let err = validate_participating_bitmask(&bitmask, &atts, 3).expect_err("extra");
-    // count is still 3 so the count check passes; envelope mismatch fires.
+    atts[5] = Some(dummy_sig(5));
+    atts[6] = Some(dummy_sig(6));
+    let err = validate_participating_bitmask(&bitmask, &atts, 5).expect_err("extra");
+    // count of trues is still 5, so count check passes; envelope mismatch fires.
     assert_code(err, E_OPERATOR_ATTESTATION_MISSING, "extra at unset bit");
 }
 
@@ -183,26 +189,28 @@ fn ecdsa_der_length_outside_range_rejected() {
 
 // ---- T-003-* rejection paths covered by pure predicates -----------------
 
-/// T-003-A: bitmask with 4 trues. Same coverage as `bitmask_with_four_trues_rejected_for_k3`.
+/// T-003-A: bitmask with too few trues for the M1 5-of-7 freeze.
 #[test]
-fn t_003_a_bitmask_four_trues() {
-    let bitmask = [true, true, true, true, false];
-    let mut atts: [Option<[u8; 64]>; 5] = [None; 5];
-    for i in 0..4 {
+fn t_003_a_bitmask_six_trues() {
+    let bitmask = [true, true, true, true, true, true, false];
+    let mut atts: [Option<[u8; 64]>; 7] = [None; 7];
+    for i in 0..6 {
         atts[i] = Some(dummy_sig(i as u8));
     }
-    let err = validate_participating_bitmask(&bitmask, &atts, 3).expect_err("T-003-A");
+    let err = validate_participating_bitmask(&bitmask, &atts, 5).expect_err("T-003-A");
     assert_code(err, E_INVALID_PARTICIPATING_BITMASK, "T-003-A");
 }
 
-/// T-003-B: bitmask with 2 trues.
+/// T-003-B: bitmask with 4 trues — below the 5-of-7 freeze.
 #[test]
-fn t_003_b_bitmask_two_trues() {
-    let bitmask = [true, false, false, false, true];
-    let mut atts: [Option<[u8; 64]>; 5] = [None; 5];
+fn t_003_b_bitmask_four_trues() {
+    let bitmask = [true, false, false, false, true, true, true];
+    let mut atts: [Option<[u8; 64]>; 7] = [None; 7];
     atts[0] = Some(dummy_sig(0));
     atts[4] = Some(dummy_sig(1));
-    let err = validate_participating_bitmask(&bitmask, &atts, 3).expect_err("T-003-B");
+    atts[5] = Some(dummy_sig(2));
+    atts[6] = Some(dummy_sig(3));
+    let err = validate_participating_bitmask(&bitmask, &atts, 5).expect_err("T-003-B");
     assert_code(err, E_INVALID_PARTICIPATING_BITMASK, "T-003-B");
 }
 

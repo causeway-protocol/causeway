@@ -17,7 +17,11 @@ use super::{AssetId, DerivationMode, PauseReason, VaultStatus};
 pub const VAULT_SEED: &[u8] = b"causeway:vault:v1";
 
 /// Operator-set size for the M1 freeze. Hard-coded; M5+ relaxes this.
-pub const N_OP: usize = 5;
+///
+/// 5-of-7: tolerates 2 simultaneously-offline operators while still
+/// requiring 5 honest signatures, and tolerates a single byzantine
+/// operator without loss of safety.
+pub const N_OP: usize = 7;
 
 /// Set when governance calls `begin_rotation`. The next-epoch vault must be
 /// initialized before the drain transaction is signed against the rotating

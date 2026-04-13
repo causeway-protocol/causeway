@@ -30,7 +30,7 @@ pub const DERIVATION_PATH_MAX_SEGMENT_LEN: usize = 32;
 
 /// Operator-set size mirrored from `Vault::N_OP`. Mirrored rather than imported
 /// to keep `signing_request` independent of vault layout for IDL clarity.
-pub const PARTICIPATING_OPERATORS_LEN: usize = 5;
+pub const PARTICIPATING_OPERATORS_LEN: usize = 7;
 
 /// Final aggregated signature, populated by `complete_signing`.
 #[derive(AnchorSerialize, AnchorDeserialize, InitSpace, Clone, Copy, Debug)]

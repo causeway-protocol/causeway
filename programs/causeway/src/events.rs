@@ -21,7 +21,7 @@ pub struct VaultInitialized {
     pub asset: AssetId,
     pub epoch: u32,
     pub threshold_pubkey: [u8; 33],
-    pub operator_set: [Pubkey; 5],
+    pub operator_set: [Pubkey; 7],
     pub derivation_mode: DerivationMode,
     pub created_at: i64,
 }
@@ -44,7 +44,7 @@ pub struct RequestCompleted {
     pub signing_request: Pubkey,
     pub vault: Pubkey,
     pub attempt_index: u8,
-    pub participating_operators: [bool; 5],
+    pub participating_operators: [bool; 7],
     pub signature_format: crate::state::SignatureFormat,
     pub signature_blob: [u8; 80],
     pub signature_len: u8,

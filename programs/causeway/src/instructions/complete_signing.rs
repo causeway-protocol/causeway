@@ -77,8 +77,8 @@ pub fn validate_signature_canonicality(
 /// attestation envelope. The attestation array must be `Some(_)` exactly at
 /// the bitmask's `true` positions.
 pub fn validate_participating_bitmask(
-    participating: &[bool; 5],
-    attestations: &[Option<[u8; 64]>; 5],
+    participating: &[bool; 7],
+    attestations: &[Option<[u8; 64]>; 7],
     expected_count: u8,
 ) -> Result<()> {
     let count: u8 = participating.iter().filter(|b| **b).count() as u8;
@@ -114,13 +114,13 @@ pub struct CompleteSigning<'info> {
 #[allow(clippy::too_many_arguments)]
 pub fn handler(
     ctx: Context<CompleteSigning>,
-    participating_operators: [bool; 5],
+    participating_operators: [bool; 7],
     attempt_index: u8,
     round_id: [u8; 32],
     signature_format: SignatureFormat,
     signature_blob: [u8; 80],
     signature_len: u8,
-    operator_attestations: [Option<[u8; 64]>; 5],
+    operator_attestations: [Option<[u8; 64]>; 7],
 ) -> Result<()> {
     // I2 — atomic status check. The dual-coordinator race is resolved here:
     // whichever transaction lands first flips Pending → Completed; the
@@ -187,27 +187,32 @@ pub fn handler(
         signature_blob: &signature_blob[..signature_len as usize],
     });
 
-    // I1 — three Ed25519 verification instructions in positions n-3, n-2,
-    // n-1 must (a) be Ed25519Program, (b) be signed by the selected
-    // operators in ascending index order, (c) carry our payload_hash as
-    // their message, (d) match operator_attestations[i].
+    // I1 — `k_sig` Ed25519 verification instructions in positions
+    // n-k_sig, n-k_sig+1, …, n-1 must (a) be Ed25519Program, (b) be
+    // signed by the selected operators in ascending index order, (c)
+    // carry our payload_hash as their message, (d) match
+    // operator_attestations[i]. With M1 frozen at 5-of-7, k_sig is
+    // always 5 — but we read it from the vault for forward-compat.
+    let k_sig = ctx.accounts.vault.k_sig as usize;
     let ix_sysvar = &ctx.accounts.instructions;
     let n = sysvar_instructions::load_current_index_checked(ix_sysvar)? as i64;
-    require!(n >= 3, CausewayError::Ed25519InstructionsMisplaced);
+    require!(n >= k_sig as i64, CausewayError::Ed25519InstructionsMisplaced);
 
-    let mut selected_indices: [usize; 3] = [0; 3];
+    // Ascending-index list of selected operators. Up to N_OP entries; we
+    // only fill the first k_sig.
+    let mut selected_indices = [0usize; crate::state::N_OP];
     let mut k = 0usize;
     for (i, &b) in participating_operators.iter().enumerate() {
         if b {
-            if k < 3 {
+            if k < k_sig {
                 selected_indices[k] = i;
             }
             k += 1;
         }
     }
 
-    for j in 0..3 {
-        let position = (n - 3 + j as i64) as usize;
+    for j in 0..k_sig {
+        let position = (n - k_sig as i64 + j as i64) as usize;
         let ix = sysvar_instructions::load_instruction_at_checked(position, ix_sysvar)?;
         require_keys_eq!(
             ix.program_id,
@@ -283,7 +288,7 @@ fn build_completed_signature(
     signature_len: u8,
     attempt_index: u8,
     round_id: [u8; 32],
-    operator_attestations: [Option<[u8; 64]>; 5],
+    operator_attestations: [Option<[u8; 64]>; 7],
 ) -> CompletedSignature {
     CompletedSignature {
         signature_format,

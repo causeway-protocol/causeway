@@ -22,13 +22,15 @@ fn good_pubkey() -> [u8; 33] {
     p
 }
 
-fn distinct_operators() -> [Pubkey; 5] {
+fn distinct_operators() -> [Pubkey; 7] {
     [
         Pubkey::new_from_array([1u8; 32]),
         Pubkey::new_from_array([2u8; 32]),
         Pubkey::new_from_array([3u8; 32]),
         Pubkey::new_from_array([4u8; 32]),
         Pubkey::new_from_array([5u8; 32]),
+        Pubkey::new_from_array([6u8; 32]),
+        Pubkey::new_from_array([7u8; 32]),
     ]
 }
 
@@ -39,8 +41,8 @@ fn happy_path_btc_epoch_one_path_a() {
         1,
         &good_pubkey(),
         &distinct_operators(),
-        3,
         5,
+        7,
         DerivationMode::PathAStateless,
         None,
     )
@@ -54,8 +56,8 @@ fn happy_path_eth_epoch_one() {
         1,
         &good_pubkey(),
         &distinct_operators(),
-        3,
         5,
+        7,
         DerivationMode::PathAStateless,
         None,
     )
@@ -71,8 +73,8 @@ fn happy_path_zec_epoch_one_path_b_allowed() {
         1,
         &good_pubkey(),
         &distinct_operators(),
-        3,
         5,
+        7,
         DerivationMode::PathBPerPathRegistry,
         None,
     )
@@ -92,8 +94,8 @@ fn happy_path_btc_epoch_two_with_finalized_predecessor() {
         2,
         &good_pubkey(),
         &distinct_operators(),
-        3,
         5,
+        7,
         DerivationMode::PathAStateless,
         Some(&prior),
     )
@@ -105,7 +107,7 @@ fn assert_rejects(
     asset: AssetId,
     epoch: u32,
     threshold_pubkey: &[u8; 33],
-    operator_set: &[Pubkey; 5],
+    operator_set: &[Pubkey; 7],
     k_sig: u8,
     n_op: u8,
     derivation_mode: DerivationMode,
@@ -154,8 +156,8 @@ fn t_001_a_operator_duplicate_rejected() {
         1,
         &good_pubkey(),
         &ops,
-        3,
         5,
+        7,
         DerivationMode::PathAStateless,
         None,
         E_OPERATOR_DUPLICATE,
@@ -164,34 +166,34 @@ fn t_001_a_operator_duplicate_rejected() {
 }
 
 #[test]
-fn t_001_b_k_sig_two_rejected() {
+fn t_001_b_k_sig_wrong_rejected() {
     assert_rejects(
         AssetId::Btc,
         1,
         &good_pubkey(),
         &distinct_operators(),
-        2,
-        5,
+        4,
+        7,
         DerivationMode::PathAStateless,
         None,
         E_INVALID_THRESHOLD_PARAMS,
-        "T-001-B: k_sig=2",
+        "T-001-B: k_sig=4 (M1 freeze is 5)",
     );
 }
 
 #[test]
-fn t_001_c_n_op_four_rejected() {
+fn t_001_c_n_op_wrong_rejected() {
     assert_rejects(
         AssetId::Btc,
         1,
         &good_pubkey(),
         &distinct_operators(),
-        3,
-        4,
+        5,
+        6,
         DerivationMode::PathAStateless,
         None,
         E_INVALID_THRESHOLD_PARAMS,
-        "T-001-C: n_op=4",
+        "T-001-C: n_op=6 (M1 freeze is 7)",
     );
 }
 
@@ -204,8 +206,8 @@ fn t_001_d_uncompressed_pubkey_rejected() {
         1,
         &p,
         &distinct_operators(),
-        3,
         5,
+        7,
         DerivationMode::PathAStateless,
         None,
         E_INVALID_THRESHOLD_PUBKEY,
@@ -224,8 +226,8 @@ fn t_001_e_epoch_two_with_no_prior_vault_rejected() {
         2,
         &good_pubkey(),
         &distinct_operators(),
-        3,
         5,
+        7,
         DerivationMode::PathAStateless,
         None,
         E_PRIOR_EPOCH_VAULT_MISSING,
@@ -246,8 +248,8 @@ fn t_001_f_epoch_two_with_active_prior_vault_rejected() {
         2,
         &good_pubkey(),
         &distinct_operators(),
-        3,
         5,
+        7,
         DerivationMode::PathAStateless,
         Some(&prior),
         E_PRIOR_EPOCH_VAULT_NOT_PAUSED,
@@ -262,8 +264,8 @@ fn t_001_g_btc_with_path_b_rejected() {
         1,
         &good_pubkey(),
         &distinct_operators(),
-        3,
         5,
+        7,
         DerivationMode::PathBPerPathRegistry,
         None,
         E_BTC_REQUIRES_PATH_A,
@@ -287,8 +289,8 @@ fn epoch_two_with_emergency_paused_predecessor_rejected() {
         2,
         &good_pubkey(),
         &distinct_operators(),
-        3,
         5,
+        7,
         DerivationMode::PathAStateless,
         Some(&prior),
         E_PRIOR_EPOCH_VAULT_NOT_PAUSED,
@@ -309,8 +311,8 @@ fn epoch_two_with_wrong_asset_predecessor_rejected() {
         2,
         &good_pubkey(),
         &distinct_operators(),
-        3,
         5,
+        7,
         DerivationMode::PathAStateless,
         Some(&prior),
         E_PRIOR_EPOCH_VAULT_MISSING,

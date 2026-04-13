@@ -236,7 +236,7 @@ pub fn handler(
     // these fields makes the post-condition obvious to a reviewer and
     // protects against future struct-layout changes that might leave
     // garbage in the unset region.
-    req.participating_operators = [false; 5];
+    req.participating_operators = [false; 7];
     req.completed_signature = None;
     req.completed_slot = None;
     req.rent_payer = ctx.accounts.rent_payer.key();

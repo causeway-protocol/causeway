@@ -16,9 +16,13 @@ use instructions::*;
 
 declare_id!("4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi");
 
-/// M1 freeze: every vault is exactly 3-of-5. Loosened in M5+ (spec §5.3).
-pub const M1_K_SIG: u8 = 3;
-pub const M1_N_OP: u8 = 5;
+/// M1 freeze: every vault is exactly 5-of-7.
+///
+/// Tolerates 2 simultaneously-offline operators while still requiring 5
+/// honest signatures, and tolerates a single byzantine operator without
+/// loss of safety (k > n/2 + f/2 for f=1). Loosened in M5+ (spec §5.3).
+pub const M1_K_SIG: u8 = 5;
+pub const M1_N_OP: u8 = 7;
 
 /// Maximum lifetime of a `SigningRequest` in Solana slots (~30 minutes at
 /// 400ms/slot). The deadline window is also bounded below by the current
@@ -52,7 +56,7 @@ pub mod causeway {
         asset: state::AssetId,
         epoch: u32,
         threshold_pubkey: [u8; 33],
-        operator_set: [Pubkey; 5],
+        operator_set: [Pubkey; 7],
         k_sig: u8,
         n_op: u8,
         derivation_mode: state::DerivationMode,
@@ -96,13 +100,13 @@ pub mod causeway {
     #[allow(clippy::too_many_arguments)]
     pub fn complete_signing(
         ctx: Context<CompleteSigning>,
-        participating_operators: [bool; 5],
+        participating_operators: [bool; 7],
         attempt_index: u8,
         round_id: [u8; 32],
         signature_format: state::SignatureFormat,
         signature_blob: [u8; 80],
         signature_len: u8,
-        operator_attestations: [Option<[u8; 64]>; 5],
+        operator_attestations: [Option<[u8; 64]>; 7],
     ) -> Result<()> {
         instructions::complete_signing::handler(
             ctx,

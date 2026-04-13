@@ -15,12 +15,13 @@ Run with `cargo test -p causeway --test bench_compute -- --nocapture`.
 
 | Signature format       | Per-iter wall time |
 | ---------------------- | ------------------ |
-| `Schnorr64`            | ~38 µs             |
-| `EcdsaDer`             | ~38 µs             |
-| `EcdsaRecoverable65`   | ~38 µs             |
+| `Schnorr64`            | ~30 µs             |
+| `EcdsaDer`             | ~30 µs             |
+| `EcdsaRecoverable65`   | ~30 µs             |
 
-Three Ed25519 instruction parses + canonical SHA-256 of payload + DER
-parse (where applicable) + low-S check + bitmask validation.
+Five Ed25519 instruction parses (M1 5-of-7 freeze) + canonical SHA-256
+of payload + DER parse (where applicable) + low-S check + bitmask
+validation.
 
 ## Policy
 
