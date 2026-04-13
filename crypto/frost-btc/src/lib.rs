@@ -20,6 +20,7 @@
 
 pub mod address;
 pub mod dkg;
+pub mod sighash;
 pub mod sign;
 pub mod transcript;
 pub mod tweak;
