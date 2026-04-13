@@ -35,6 +35,43 @@ pub fn run_round1(key_package: &frost::keys::KeyPackage) -> Round1Output {
     }
 }
 
+/// Build a SigningPackage from a coordinator-collected commitment set
+/// plus the message bytes. Each operator must rebuild the SAME
+/// SigningPackage from the same inputs before running round-2.
+pub fn build_signing_package(
+    commitments: BTreeMap<Identifier, round1::SigningCommitments>,
+    message: &[u8],
+) -> frost::SigningPackage {
+    frost::SigningPackage::new(commitments, message)
+}
+
+/// Run round-2 (sign) for a single participant. Returns the participant's
+/// signature share, which the coordinator collects from `k_sig` operators.
+pub fn run_round2(
+    signing_package: &frost::SigningPackage,
+    nonces: &round1::SigningNonces,
+    key_package: &frost::keys::KeyPackage,
+) -> Result<round2::SignatureShare, SignError> {
+    let share = round2::sign(signing_package, nonces, key_package)?;
+    Ok(share)
+}
+
+/// Aggregate `k_sig` signature shares into a single 64-byte BIP-340
+/// Schnorr signature. The coordinator runs this; any party can — the
+/// aggregation only consumes public material.
+///
+/// **Byzantine identification:** if a participant's share is invalid (e.g.
+/// the wrong scalar), `frost::aggregate` reports the failing identifier.
+/// Callers map that back to an operator index via the bitmask.
+pub fn aggregate_shares(
+    signing_package: &frost::SigningPackage,
+    shares: &BTreeMap<Identifier, round2::SignatureShare>,
+    public_key_package: &frost::keys::PublicKeyPackage,
+) -> Result<frost::Signature, SignError> {
+    let signature = frost::aggregate(signing_package, shares, public_key_package)?;
+    Ok(signature)
+}
+
 #[derive(Debug, Error)]
 pub enum SignError {
     #[error("frost library error: {0}")]
