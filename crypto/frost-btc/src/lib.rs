@@ -21,3 +21,4 @@
 pub mod dkg;
 pub mod sign;
 pub mod transcript;
+pub mod tweak;
