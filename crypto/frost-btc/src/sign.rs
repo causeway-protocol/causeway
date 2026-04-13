@@ -1,9 +1,10 @@
-//! In-process FROST signing round (round-1 commit + round-2 sign + aggregate).
+//! In-process FROST signing rounds (commit + sign + aggregate).
 //!
-//! The real coordinator-driven flow is in `grpc.rs` (lands later). This
-//! version takes a slice of `(KeyPackage, PublicKeyPackage)` and a message
-//! and produces a 64-byte BIP-340 Schnorr signature. Used by the DKG
-//! integration tests (T-024-C, T-024-D) before the gRPC layer is wired.
+//! Split into discrete phases so the coordinator's gRPC flow can shuttle
+//! commitments and signature shares between operators round-by-round. The
+//! one-shot `sign_in_process` helper is kept for tests.
+//!
+//! Reference: RFC 9591 (FROST) + Taproot output-key spending (BIP-341).
 
 use std::collections::BTreeMap;
 
@@ -13,6 +14,26 @@ use frost::round2;
 use frost::Identifier;
 use rand::rngs::OsRng;
 use thiserror::Error;
+
+/// Output of a per-participant round-1 commit.
+pub struct Round1Output {
+    pub identifier: Identifier,
+    pub nonces: round1::SigningNonces,
+    pub commitment: round1::SigningCommitments,
+}
+
+/// Run round-1 (commit) for a single participant. Each operator does this
+/// locally with its KeyPackage and gossips `commitment` to the coordinator.
+/// `nonces` is the secret half — never leaves the operator.
+pub fn run_round1(key_package: &frost::keys::KeyPackage) -> Round1Output {
+    let mut rng = OsRng;
+    let (nonces, commitment) = round1::commit(key_package.signing_share(), &mut rng);
+    Round1Output {
+        identifier: *key_package.identifier(),
+        nonces,
+        commitment,
+    }
+}
 
 #[derive(Debug, Error)]
 pub enum SignError {
