@@ -8,6 +8,7 @@ skip-lint = false
 
 [programs.localnet]
 causeway = "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi"
+tenant_demo = "8qbHbw2BbbTHBW1sbeqakYXVKRQM8Ne7pLK7m6CVfeR"
 
 [registry]
 url = "https://api.apr.dev"

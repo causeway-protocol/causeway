@@ -1,0 +1,24 @@
+[package]
+name = "tenant-demo"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Reference Causeway tenant: 'send 0.0005 BTC' demo program"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "tenant_demo"
+
+[features]
+default = []
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+cpi = ["no-entrypoint"]
+idl-build = ["anchor-lang/idl-build", "causeway/idl-build"]
+
+[dependencies]
+anchor-lang = { workspace = true }
+causeway = { path = "../causeway", features = ["cpi"] }
