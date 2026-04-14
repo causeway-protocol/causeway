@@ -119,6 +119,8 @@ pub enum DemoError {
     TenantAuthorityPdaMismatch,
 }
 
+pub const TENANT_REQUEST_SEED: &[u8] = b"tenant-demo:request:v1";
+
 #[account]
 #[derive(InitSpace)]
 pub struct TenantRequest {
@@ -126,6 +128,18 @@ pub struct TenantRequest {
     pub user: Pubkey,
     pub signing_request: Pubkey,
     pub created_slot: u64,
+}
+
+impl TenantRequest {
+    /// Off-chain helper: rebuild the PDA address for a given (user,
+    /// request_id) so the UI / status page can resolve a polling target
+    /// without parsing inner CPIs.
+    pub fn derive_pda(user: &Pubkey, request_id: &[u8; 32]) -> (Pubkey, u8) {
+        Pubkey::find_program_address(
+            &[TENANT_REQUEST_SEED, user.as_ref(), request_id],
+            &crate::ID,
+        )
+    }
 }
 
 #[derive(Accounts)]
@@ -136,7 +150,7 @@ pub struct InitiateBtcSend<'info> {
         init,
         payer = user,
         space = 8 + TenantRequest::INIT_SPACE,
-        seeds = [b"tenant-demo:request:v1", user.key().as_ref(), &request_id],
+        seeds = [TENANT_REQUEST_SEED, user.key().as_ref(), &request_id],
         bump,
     )]
     pub tenant_request: Account<'info, TenantRequest>,
@@ -190,5 +204,18 @@ mod tests {
         let (a, _) = derive_tenant_authority_pda(0, &[0x11u8; 32]);
         let (b, _) = derive_tenant_authority_pda(0, &[0x22u8; 32]);
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn tenant_request_pda_is_per_user_per_request_id() {
+        let user_a = Pubkey::new_from_array([1u8; 32]);
+        let user_b = Pubkey::new_from_array([2u8; 32]);
+        let req_id = [0xCDu8; 32];
+        let (pda_a, _) = TenantRequest::derive_pda(&user_a, &req_id);
+        let (pda_b, _) = TenantRequest::derive_pda(&user_b, &req_id);
+        assert_ne!(pda_a, pda_b, "different users → different request PDAs");
+
+        let (pda_a2, _) = TenantRequest::derive_pda(&user_a, &[0x00u8; 32]);
+        assert_ne!(pda_a, pda_a2, "different request_id → different PDA");
     }
 }
