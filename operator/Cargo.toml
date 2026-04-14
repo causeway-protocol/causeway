@@ -11,6 +11,10 @@ description = "Causeway operator daemon — share custody, threshold round runne
 # version that conflicts with anchor's zeroize, so we keep operator
 # outside the workspace and depend on `causeway-frost-btc` via path.
 
+[lib]
+name = "causeway_operator"
+path = "src/lib.rs"
+
 [[bin]]
 name = "causeway-operator"
 path = "src/main.rs"

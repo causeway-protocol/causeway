@@ -1,0 +1,8 @@
+//! Causeway operator daemon — library surface.
+//!
+//! The binary in `main.rs` re-exports these modules for the running
+//! daemon; tests pull them in via `causeway_operator::…`.
+
+pub mod db;
+pub mod secret;
+pub mod share_db;

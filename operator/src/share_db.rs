@@ -43,6 +43,32 @@ pub struct ShareKey<'a> {
     pub derivation_path_hash: Option<&'a [u8; 32]>,
 }
 
+/// Pure encryption surface — exposed so unit tests can exercise the
+/// round-trip without spinning up Postgres. Returns `(ciphertext, nonce)`.
+pub fn encrypt_share(envelope_key: &EnvelopeKey, cleartext: &[u8]) -> Result<(Vec<u8>, [u8; 12])> {
+    let cipher = ChaCha20Poly1305::new(Key::from_slice(envelope_key));
+    let mut nonce_bytes = [0u8; 12];
+    rand::thread_rng().fill_bytes(&mut nonce_bytes);
+    let ciphertext = cipher
+        .encrypt(Nonce::from_slice(&nonce_bytes), cleartext)
+        .map_err(|_| anyhow!("chacha20-poly1305 encrypt failed"))?;
+    Ok((ciphertext, nonce_bytes))
+}
+
+/// Pure decryption surface, mirroring `encrypt_share`. Wraps the result
+/// in `SecretShare` so callers can't forget zeroization.
+pub fn decrypt_share(
+    envelope_key: &EnvelopeKey,
+    ciphertext: &[u8],
+    nonce_bytes: &[u8; 12],
+) -> Result<SecretShare> {
+    let cipher = ChaCha20Poly1305::new(Key::from_slice(envelope_key));
+    let cleartext = cipher
+        .decrypt(Nonce::from_slice(nonce_bytes), ciphertext)
+        .map_err(|_| anyhow!("chacha20-poly1305 decrypt failed (wrong identity key?)"))?;
+    Ok(SecretShare::new(cleartext))
+}
+
 /// Encrypt-and-insert a share. Returns the row count inserted (1 on
 /// success, 0 if a duplicate primary key existed and we left it intact).
 pub async fn store_share(

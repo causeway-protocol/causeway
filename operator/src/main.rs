@@ -8,9 +8,7 @@
 use anyhow::{Context, Result};
 use tracing_subscriber::{fmt, EnvFilter};
 
-mod db;
-mod secret;
-mod share_db;
+use causeway_operator::db;
 
 #[tokio::main]
 async fn main() -> Result<()> {
