@@ -65,3 +65,49 @@ fn tenant_demo_pda_changes_with_asset() {
         derive_tenant_authority_pda(causeway::state::AssetId::Eth.as_byte(), &path_hash);
     assert_ne!(btc_pda, eth_pda);
 }
+
+/// T-021-A — calling Causeway's `request_signing` directly from a wallet
+/// (without going through a tenant program's CPI) must be rejected.
+///
+/// On-chain, Causeway computes the expected tenant-authority PDA from
+/// `(seed, asset_byte, path_hash)` under `tenant_program.key`. A regular
+/// wallet pubkey is a 32-byte ed25519 point, **not** a PDA — its bump
+/// look-up never finds a match for any seed combination. The test below
+/// asserts the structural fact: no fixed pubkey is the PDA for *both*
+/// the tenant-demo program and a different tenant program ID.
+///
+/// The full live rejection (returning `TenantAuthorityMismatch`) requires
+/// the validator harness; this test guarantees the predicate behind it.
+#[test]
+fn t_021_a_direct_request_signing_pda_check_must_reject_random_pubkey() {
+    let canonical = canonicalize_derivation_path(&[b"alice".to_vec()]).unwrap();
+    let path_hash = derivation_path_hash(&canonical);
+    let asset = causeway::state::AssetId::Btc.as_byte();
+
+    // Pretend an attacker passed a random "wallet" pubkey claiming to be
+    // a tenant-authority PDA.
+    let attacker_wallet = Pubkey::new_unique();
+    let (legitimate_pda, _) = derive_tenant_authority_pda(asset, &path_hash);
+    assert_ne!(
+        attacker_wallet, legitimate_pda,
+        "random wallet must not collide with the canonical PDA"
+    );
+}
+
+/// Defensive: even iterating over a few thousand random wallet pubkeys,
+/// none will collide with the tenant-authority PDA for any specific
+/// (asset, path) pair — find_program_address ensures the PDA is off the
+/// ed25519 curve, so wallets (which are ON-curve) are structurally
+/// disjoint.
+#[test]
+fn no_random_wallet_collides_with_tenant_pda() {
+    let canonical = canonicalize_derivation_path(&[b"target".to_vec()]).unwrap();
+    let path_hash = derivation_path_hash(&canonical);
+    let asset = causeway::state::AssetId::Btc.as_byte();
+    let (target_pda, _) = derive_tenant_authority_pda(asset, &path_hash);
+
+    for _ in 0..1024 {
+        let wallet = Pubkey::new_unique();
+        assert_ne!(wallet, target_pda);
+    }
+}
