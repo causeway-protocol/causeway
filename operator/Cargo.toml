@@ -1,0 +1,37 @@
+[package]
+name = "causeway-operator"
+version = "0.1.0"
+edition = "2021"
+authors = ["Causeway contributors"]
+license = "Apache-2.0"
+repository = "https://github.com/causeway-protocol/causeway"
+description = "Causeway operator daemon — share custody, threshold round runner, attestation"
+
+# Standalone crate: the FROST library transitively pins zeroize to a
+# version that conflicts with anchor's zeroize, so we keep operator
+# outside the workspace and depend on `causeway-frost-btc` via path.
+
+[[bin]]
+name = "causeway-operator"
+path = "src/main.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }
+sqlx = { version = "0.8", features = ["runtime-tokio", "postgres", "macros", "chrono", "uuid"] }
+chacha20poly1305 = "0.10"
+zeroize = { version = "1.7", features = ["derive"] }
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+hkdf = "0.12"
+sha2 = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+hex = "0.4"
+thiserror = "1"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+causeway-frost-btc = { path = "../crypto/frost-btc" }
+rand = "0.8"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util"] }

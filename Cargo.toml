@@ -6,6 +6,7 @@ members = [
 ]
 exclude = [
     "crypto/frost-btc",
+    "operator",
 ]
 
 [workspace.package]

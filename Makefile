@@ -13,10 +13,12 @@ help:
 check:
 	cargo check --workspace --all-targets
 	cd crypto/frost-btc && cargo check --all-targets
+	cd operator && cargo check --all-targets
 
 test:
 	cargo test --workspace
 	cd crypto/frost-btc && cargo test
+	cd operator && cargo test
 
 build:
 	anchor build
