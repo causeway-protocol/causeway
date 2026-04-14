@@ -22,3 +22,9 @@ idl-build = ["anchor-lang/idl-build", "causeway/idl-build"]
 [dependencies]
 anchor-lang = { workspace = true }
 causeway = { path = "../causeway", features = ["cpi"] }
+
+[dev-dependencies]
+# Re-import without the cpi feature so we can use causeway's pure
+# helpers (derivation_path canonicalization etc.) in tests without
+# pulling in the cpi-only entrypoint stubs.
+causeway = { path = "../causeway" }
