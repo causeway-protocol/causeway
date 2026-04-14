@@ -10,6 +10,8 @@
 //! status page handles all of that off-chain.
 
 use anchor_lang::prelude::*;
+use causeway::cpi::accounts::RequestSigning as CausewayRequestSigning;
+use causeway::program::Causeway;
 
 declare_id!("8qbHbw2BbbTHBW1sbeqakYXVKRQM8Ne7pLK7m6CVfeR");
 
@@ -37,6 +39,129 @@ pub fn derive_tenant_authority_pda(
 #[program]
 pub mod tenant_demo {
     use super::*;
+
+    /// User-facing entrypoint: "send 0.0005 BTC from the address derived
+    /// from `(vault, this program, derivation_path)` to the destination
+    /// committed in `sighash_to_sign`."
+    ///
+    /// We don't construct the BTC transaction here — the UI does. We
+    /// receive the precomputed sighash and CPI it into Causeway as the
+    /// PDA-authorised tenant. Once Causeway emits `RequestCompleted`,
+    /// the UI assembles the witness and broadcasts.
+    #[allow(clippy::too_many_arguments)]
+    pub fn initiate_btc_send(
+        ctx: Context<InitiateBtcSend>,
+        request_id: [u8; 32],
+        derivation_path_hash: [u8; 32],
+        derivation_path: Vec<Vec<u8>>,
+        sighash_to_sign: [u8; 32],
+        deadline_slot: u64,
+    ) -> Result<()> {
+        let asset_id_byte = causeway::state::AssetId::Btc.as_byte();
+
+        // Sanity: the path hash MUST match the PDA we're signing as.
+        let (expected_pda, bump) =
+            derive_tenant_authority_pda(asset_id_byte, &derivation_path_hash);
+        require_keys_eq!(
+            ctx.accounts.tenant_authority_pda.key(),
+            expected_pda,
+            DemoError::TenantAuthorityPdaMismatch,
+        );
+
+        // Persist a tiny per-request record so the UI can poll.
+        let req = &mut ctx.accounts.tenant_request;
+        req.bump = ctx.bumps.tenant_request;
+        req.user = ctx.accounts.user.key();
+        req.signing_request = ctx.accounts.signing_request.key();
+        req.created_slot = Clock::get()?.slot;
+
+        // CPI into Causeway. Sign as the tenant authority PDA.
+        let signer_seeds: &[&[&[u8]]] = &[&[
+            TENANT_AUTHORITY_SEED,
+            &[asset_id_byte],
+            derivation_path_hash.as_ref(),
+            &[bump],
+        ]];
+
+        let cpi_accounts = CausewayRequestSigning {
+            signing_request: ctx.accounts.signing_request.to_account_info(),
+            vault: ctx.accounts.vault.to_account_info(),
+            tenant_program: ctx.accounts.tenant_program.to_account_info(),
+            tenant_authority_pda: ctx.accounts.tenant_authority_pda.to_account_info(),
+            rent_payer: ctx.accounts.user.to_account_info(),
+            system_program: ctx.accounts.system_program.to_account_info(),
+        };
+        let cpi_ctx = CpiContext::new_with_signer(
+            ctx.accounts.causeway_program.to_account_info(),
+            cpi_accounts,
+            signer_seeds,
+        );
+
+        causeway::cpi::request_signing(
+            cpi_ctx,
+            request_id,
+            derivation_path_hash,
+            derivation_path,
+            sighash_to_sign,
+            causeway::state::SighashKind::BtcTaprootKeySpend,
+            deadline_slot,
+            false, // is_rotation_drain
+            None,  // destination_address_hash
+        )?;
+
+        Ok(())
+    }
+}
+
+#[error_code]
+pub enum DemoError {
+    #[msg("Tenant authority PDA does not match the canonical derivation")]
+    TenantAuthorityPdaMismatch,
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct TenantRequest {
+    pub bump: u8,
+    pub user: Pubkey,
+    pub signing_request: Pubkey,
+    pub created_slot: u64,
+}
+
+#[derive(Accounts)]
+#[instruction(request_id: [u8; 32], derivation_path_hash: [u8; 32])]
+pub struct InitiateBtcSend<'info> {
+    /// Per-request account so the UI can poll without touching Causeway.
+    #[account(
+        init,
+        payer = user,
+        space = 8 + TenantRequest::INIT_SPACE,
+        seeds = [b"tenant-demo:request:v1", user.key().as_ref(), &request_id],
+        bump,
+    )]
+    pub tenant_request: Account<'info, TenantRequest>,
+
+    /// CHECK: passed through to Causeway. Causeway validates it.
+    #[account(mut)]
+    pub signing_request: AccountInfo<'info>,
+
+    /// CHECK: passed through; Causeway loads as `Account<Vault>`.
+    pub vault: AccountInfo<'info>,
+
+    /// CHECK: this program's own ID (passed as a read-only account so the
+    /// PDA-derivation check on the Causeway side gets a consistent
+    /// identity). Causeway requires `tenant_program.executable == true`.
+    pub tenant_program: AccountInfo<'info>,
+
+    /// Tenant authority PDA — signs the inner CPI via `invoke_signed`.
+    /// CHECK: derivation verified explicitly in the handler.
+    pub tenant_authority_pda: AccountInfo<'info>,
+
+    #[account(mut)]
+    pub user: Signer<'info>,
+
+    pub causeway_program: Program<'info, Causeway>,
+    pub system_program: Program<'info, System>,
 }
 
 #[cfg(test)]
