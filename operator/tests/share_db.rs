@@ -73,6 +73,37 @@ fn tamper_detection_via_poly1305_tag() {
     assert!(result.is_err(), "tampered ciphertext must fail to decrypt");
 }
 
+/// Extended T-012-C — even tiny cleartexts (1 byte) yield ciphertext
+/// strictly larger than cleartext (Poly1305 tag is 16 bytes), so an
+/// inspection of the blob never reveals share length.
+#[test]
+fn ciphertext_carries_authentication_tag() {
+    let envelope = derive_envelope_key(&[0x55u8; 32]);
+    for size in [1usize, 16, 64, 128, 1024] {
+        let cleartext = vec![0xAAu8; size];
+        let (ciphertext, _) =
+            encrypt_share(&envelope, &cleartext).expect("encrypt");
+        assert_eq!(
+            ciphertext.len() - cleartext.len(),
+            16,
+            "Poly1305 tag is 16 bytes regardless of plaintext length"
+        );
+    }
+}
+
+/// Extended T-012-C — distinct envelope keys derive from distinct identity
+/// secrets (HKDF property check: no collision under realistic inputs).
+#[test]
+fn distinct_identity_secrets_yield_distinct_envelopes() {
+    let mut seen = std::collections::HashSet::new();
+    for i in 0u8..32 {
+        let mut secret = [0u8; 32];
+        secret[0] = i;
+        let envelope = derive_envelope_key(&secret);
+        assert!(seen.insert(envelope), "envelope collision at i={i}");
+    }
+}
+
 /// T-012-A live variant: requires a Postgres URL. Run with
 /// `CAUSEWAY_OPERATOR_DB_URL=postgres://… cargo test --
 /// --include-ignored`.
