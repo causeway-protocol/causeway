@@ -264,6 +264,114 @@ fn decode_active(row: sqlx::postgres::PgRow) -> Result<ActiveRound> {
     })
 }
 
+// ---- In-memory repo for tests ------------------------------------------
+//
+// Mirrors the `lookup_active` / `mark_in_progress` / `transition_terminal`
+// contract without touching Postgres. The state machine in `round.rs` is
+// the authoritative reference; this struct just records transitions and
+// supports the same lookup interface so tests can assert behaviour
+// against a deterministic in-memory backing store.
+
+#[derive(Debug, Default)]
+pub struct InMemoryTranscriptStore {
+    by_round_id: std::collections::BTreeMap<RoundId, ActiveRound>,
+    completed: std::collections::BTreeMap<RoundId, CompletedRoundPayload>,
+}
+
+impl InMemoryTranscriptStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn insert_initialized(
+        &mut self,
+        round_id: RoundId,
+        signing_request_pda: [u8; 32],
+        attempt_index: u8,
+        participating_bitmask: u8,
+        sighash_to_sign: [u8; 32],
+        derivation_path_hash: [u8; 32],
+    ) -> bool {
+        if self.by_round_id.contains_key(&round_id) {
+            return false;
+        }
+        self.by_round_id.insert(
+            round_id,
+            ActiveRound {
+                round_id,
+                signing_request_pda,
+                attempt_index,
+                participating_bitmask,
+                sighash_to_sign,
+                derivation_path_hash,
+                state: RoundState::Initialized,
+            },
+        );
+        true
+    }
+
+    pub fn lookup_active(&self, pda: &[u8; 32]) -> Option<ActiveRound> {
+        self.by_round_id
+            .values()
+            .find(|r| &r.signing_request_pda == pda && !r.state.is_terminal())
+            .cloned()
+    }
+
+    pub fn lookup_by_round_id(&self, round_id: &RoundId) -> Option<ActiveRound> {
+        self.by_round_id.get(round_id).cloned()
+    }
+
+    pub fn mark_in_progress(&mut self, round_id: &RoundId) -> bool {
+        let Some(r) = self.by_round_id.get_mut(round_id) else {
+            return false;
+        };
+        match crate::round::enter_in_progress(r.state) {
+            Ok(next) => {
+                r.state = next;
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    pub fn transition_terminal(
+        &mut self,
+        round_id: &RoundId,
+        terminal: Terminal,
+        final_signature: Option<Vec<u8>>,
+        operator_attestation: Option<[u8; 64]>,
+    ) -> bool {
+        let Some(r) = self.by_round_id.get_mut(round_id) else {
+            return false;
+        };
+        match crate::round::enter_terminal(r.state, terminal) {
+            Ok(next) => {
+                r.state = next;
+                if let (Some(sig), Some(att)) = (final_signature, operator_attestation) {
+                    if matches!(terminal, Terminal::Completed) {
+                        self.completed.insert(
+                            *round_id,
+                            CompletedRoundPayload {
+                                final_signature: sig,
+                                operator_attestation: att,
+                            },
+                        );
+                    }
+                }
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    pub fn cached_completed_payload(
+        &self,
+        round_id: &RoundId,
+    ) -> Option<CompletedRoundPayload> {
+        self.completed.get(round_id).cloned()
+    }
+}
+
 fn state_from_str(s: &str) -> Option<RoundState> {
     Some(match s {
         "Initialized" => RoundState::Initialized,
