@@ -109,6 +109,51 @@ async fn malformed_round_id_is_rejected() {
 }
 
 #[tokio::test]
+async fn post_commit_lock_rejects_smaller_round_id() {
+    // Scenario: coordinator A's dispatch is accepted at round_id 0xAA.
+    // Operator transitions InProgress (nonces generated). Coordinator B
+    // then dispatches with round_id 0x01 (lex-smaller). The operator
+    // MUST reject with `RoundConflict` and surface the active 0xAA —
+    // even though 0x01 would have won the pre-commit tiebreak.
+
+    let svc = OperatorService::new();
+    let r1 = svc
+        .begin_signing_round(Request::new(make_request(0xAA, 0x11, 0)))
+        .await
+        .expect("first")
+        .into_inner();
+    assert_eq!(r1.outcome, BeginSigningRoundOutcome::Accepted as i32);
+
+    // Manually transition the round to `InProgress` to simulate
+    // round-1 nonce generation having happened.
+    {
+        let mut store = svc.store.lock().await;
+        let active_round_id = store
+            .lookup_by_round_id(&[0xAAu8; 32])
+            .expect("found")
+            .round_id;
+        assert!(store.mark_in_progress(&active_round_id));
+    }
+
+    let r2 = svc
+        .begin_signing_round(Request::new(make_request(0x01, 0x11, 0)))
+        .await
+        .expect("second")
+        .into_inner();
+    assert_eq!(
+        r2.outcome,
+        BeginSigningRoundOutcome::RoundConflict as i32,
+        "post-commit lock must reject smaller round_id"
+    );
+    let existing = r2.existing_round_id.expect("existing surfaced");
+    assert_eq!(existing.bytes, vec![0xAAu8; 32]);
+    assert!(
+        !r2.pre_commit_state,
+        "operator reports post-commit so coordinator stops trying lex tiebreak"
+    );
+}
+
+#[tokio::test]
 async fn malformed_pda_is_rejected() {
     let svc = OperatorService::new();
     let mut req = make_request(0xAA, 0x11, 0);
