@@ -153,6 +153,45 @@ async fn post_commit_lock_rejects_smaller_round_id() {
     );
 }
 
+/// pre_commit_state flag — RoundConflict response distinguishes
+/// pre-commit (lex tiebreak still applicable) from post-commit (locked).
+#[tokio::test]
+async fn round_conflict_response_distinguishes_pre_and_post_commit() {
+    let svc = OperatorService::new();
+    svc.begin_signing_round(Request::new(make_request(0xAA, 0x11, 0)))
+        .await
+        .unwrap();
+
+    // Pre-commit: existing round is in `Initialized`, hasn't generated nonces.
+    let pre = svc
+        .begin_signing_round(Request::new(make_request(0xBB, 0x11, 0)))
+        .await
+        .expect("pre")
+        .into_inner();
+    assert_eq!(pre.outcome, BeginSigningRoundOutcome::RoundConflict as i32);
+    assert!(
+        pre.pre_commit_state,
+        "active round in Initialized → pre_commit_state must be true"
+    );
+
+    // Promote the active round to InProgress (post-commit).
+    {
+        let mut s = svc.store.lock().await;
+        assert!(s.mark_in_progress(&[0xAAu8; 32]));
+    }
+
+    let post = svc
+        .begin_signing_round(Request::new(make_request(0xCC, 0x11, 0)))
+        .await
+        .expect("post")
+        .into_inner();
+    assert_eq!(post.outcome, BeginSigningRoundOutcome::RoundConflict as i32);
+    assert!(
+        !post.pre_commit_state,
+        "active round in InProgress → pre_commit_state must be false"
+    );
+}
+
 /// T-009-A — single-coordinator happy path. `BeginSigningRound` arrives,
 /// is accepted; the row sits in `Initialized` until round-1 commitments
 /// flow through (full handler completion lands Day 9).

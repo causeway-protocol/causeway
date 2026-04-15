@@ -116,40 +116,52 @@ impl OperatorSigning for OperatorService {
                 };
                 Ok(Response::new(response))
             }
-            Err(crate::round::TransitionError::PreCommitConflict { active })
-            | Err(crate::round::TransitionError::PostCommitLocked { active }) => {
-                let pre_commit_state = matches!(
-                    crate::round::evaluate_dispatch(
-                        store.lookup_active(&pda).map(|r| (r.state, r.round_id, r.attempt_index)),
-                        (round_id_arr, attempt),
-                    ),
-                    Err(crate::round::TransitionError::PreCommitConflict { .. })
-                );
-                let response = BeginSigningRoundResponse {
-                    outcome: BeginSigningRoundOutcome::RoundConflict as i32,
-                    existing_round_id: Some(ProtoRoundId {
-                        bytes: active.to_vec(),
-                    }),
-                    pre_commit_state,
-                    my_round1_commitment: None,
-                };
-                Ok(Response::new(response))
-            }
-            Err(crate::round::TransitionError::PdaAlreadyHasActiveRound) => {
-                Ok(Response::new(BeginSigningRoundResponse {
-                    outcome: BeginSigningRoundOutcome::RoundConflict as i32,
-                    existing_round_id: None,
-                    pre_commit_state: false,
-                    my_round1_commitment: None,
-                }))
-            }
-            Err(crate::round::TransitionError::InvalidTransition) => {
-                Ok(Response::new(BeginSigningRoundResponse {
-                    outcome: BeginSigningRoundOutcome::BadAttemptIndex as i32,
-                    existing_round_id: None,
-                    pre_commit_state: false,
-                    my_round1_commitment: None,
-                }))
+            Err(transition_err) => {
+                use crate::round::TransitionError;
+                match transition_err {
+                    TransitionError::PreCommitConflict { active } => {
+                        // Operator hasn't committed cryptographic state yet
+                        // for the active round, so the coordinator with
+                        // the lex-smaller round_id can still try to
+                        // supersede via the lex-tiebreak path.
+                        Ok(Response::new(BeginSigningRoundResponse {
+                            outcome: BeginSigningRoundOutcome::RoundConflict as i32,
+                            existing_round_id: Some(ProtoRoundId {
+                                bytes: active.to_vec(),
+                            }),
+                            pre_commit_state: true,
+                            my_round1_commitment: None,
+                        }))
+                    }
+                    TransitionError::PostCommitLocked { active } => {
+                        // Cryptographic state entered. Lex tiebreak is
+                        // off the table — coordinator must defer.
+                        Ok(Response::new(BeginSigningRoundResponse {
+                            outcome: BeginSigningRoundOutcome::RoundConflict as i32,
+                            existing_round_id: Some(ProtoRoundId {
+                                bytes: active.to_vec(),
+                            }),
+                            pre_commit_state: false,
+                            my_round1_commitment: None,
+                        }))
+                    }
+                    TransitionError::PdaAlreadyHasActiveRound => {
+                        Ok(Response::new(BeginSigningRoundResponse {
+                            outcome: BeginSigningRoundOutcome::RoundConflict as i32,
+                            existing_round_id: None,
+                            pre_commit_state: false,
+                            my_round1_commitment: None,
+                        }))
+                    }
+                    TransitionError::InvalidTransition => {
+                        Ok(Response::new(BeginSigningRoundResponse {
+                            outcome: BeginSigningRoundOutcome::BadAttemptIndex as i32,
+                            existing_round_id: None,
+                            pre_commit_state: false,
+                            my_round1_commitment: None,
+                        }))
+                    }
+                }
             }
         }
     }
