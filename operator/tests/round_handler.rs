@@ -266,6 +266,102 @@ async fn t_009_d_round_timeout_releases_lock() {
     assert_eq!(resp.outcome, BeginSigningRoundOutcome::Accepted as i32);
 }
 
+/// T-009-E — explicit retry-after-timeout test. Same shape as T-009-D
+/// final assertion, kept separate for traceability.
+#[tokio::test]
+async fn t_009_e_retry_after_timed_out() {
+    use causeway_operator::round::Terminal;
+    let svc = OperatorService::new();
+    svc.begin_signing_round(Request::new(make_request(0xE5, 0x55, 0)))
+        .await
+        .unwrap();
+    {
+        let mut s = svc.store.lock().await;
+        s.mark_in_progress(&[0xE5u8; 32]);
+        s.transition_terminal(&[0xE5u8; 32], Terminal::TimedOut, None, None);
+    }
+    let resp = svc
+        .begin_signing_round(Request::new(make_request(0xE6, 0x55, 1)))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(resp.outcome, BeginSigningRoundOutcome::Accepted as i32);
+}
+
+/// T-009-F — replay path: a coordinator queries a round_id that's
+/// already `Terminal::Completed`. Operator looks up the cached payload
+/// and returns it without doing any fresh cryptographic work.
+///
+/// Driven via the transcript store directly here; the gRPC surface
+/// integration lands once SubmitRound2Shares is wired (Day 9).
+#[tokio::test]
+async fn t_009_f_completed_round_serves_cached_payload() {
+    use causeway_operator::round::Terminal;
+
+    let svc = OperatorService::new();
+    svc.begin_signing_round(Request::new(make_request(0xF1, 0x77, 0)))
+        .await
+        .unwrap();
+    let attestation = [0xCCu8; 64];
+    let final_sig = vec![0xDDu8; 64];
+    {
+        let mut s = svc.store.lock().await;
+        s.mark_in_progress(&[0xF1u8; 32]);
+        assert!(s.transition_terminal(
+            &[0xF1u8; 32],
+            Terminal::Completed,
+            Some(final_sig.clone()),
+            Some(attestation),
+        ));
+    }
+    let s = svc.store.lock().await;
+    let cached = s
+        .cached_completed_payload(&[0xF1u8; 32])
+        .expect("cached payload");
+    assert_eq!(cached.final_signature, final_sig);
+    assert_eq!(cached.operator_attestation, attestation);
+}
+
+/// T-009-G — on-chain mismatch: the dispatched sighash does not match
+/// what's actually on-chain. Surfaced through the validation predicate
+/// (commit #115). The full path-through to the gRPC layer lands when
+/// the RPC client is wired; here we assert the predicate fires.
+#[tokio::test]
+async fn t_009_g_on_chain_sighash_mismatch_rejected() {
+    use causeway_operator::validation::{
+        validate_against_chain, BeginSigningParams, OnChainCheckError, OnChainRequestSnapshot,
+    };
+
+    let snap = OnChainRequestSnapshot {
+        status_pending: true,
+        vault: [0u8; 32],
+        tenant: [0u8; 32],
+        derivation_path_hash: [0x33u8; 32],
+        sighash_to_sign: [0x44u8; 32],
+        sighash_kind: 0,
+        deadline_slot: 5_000,
+        is_rotation_drain: false,
+    };
+    let pda = [0u8; 32];
+    let rid = [0u8; 32];
+    let path_hash = [0x33u8; 32];
+    // Operator was told to sign 0xFF... but on-chain says 0x44...
+    let bad_sighash = [0xFFu8; 32];
+    let params = BeginSigningParams {
+        round_id: &rid,
+        attempt_index: 0,
+        signing_request_pda: &pda,
+        sighash_to_sign: &bad_sighash,
+        derivation_path_hash: &path_hash,
+        sighash_kind: 0,
+        current_slot: 100,
+    };
+    assert_eq!(
+        validate_against_chain(&params, &snap).unwrap_err(),
+        OnChainCheckError::SighashMismatch
+    );
+}
+
 #[tokio::test]
 async fn malformed_pda_is_rejected() {
     let svc = OperatorService::new();
