@@ -8,5 +8,6 @@ pub mod grpc;
 pub mod round;
 pub mod secret;
 pub mod share_db;
+pub mod timeout;
 pub mod transcript;
 pub mod validation;
