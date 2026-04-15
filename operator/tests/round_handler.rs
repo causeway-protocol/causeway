@@ -153,6 +153,119 @@ async fn post_commit_lock_rejects_smaller_round_id() {
     );
 }
 
+/// T-009-A — single-coordinator happy path. `BeginSigningRound` arrives,
+/// is accepted; the row sits in `Initialized` until round-1 commitments
+/// flow through (full handler completion lands Day 9).
+#[tokio::test]
+async fn t_009_a_single_coordinator_happy_path() {
+    let svc = OperatorService::new();
+    let r = svc
+        .begin_signing_round(Request::new(make_request(0x01, 0x10, 0)))
+        .await
+        .expect("call")
+        .into_inner();
+    assert_eq!(r.outcome, BeginSigningRoundOutcome::Accepted as i32);
+    assert!(r.pre_commit_state, "fresh dispatch is in pre-commit state");
+}
+
+/// T-009-B — concurrent dispatch: two BeginSigningRound calls arrive
+/// 50ms apart with different round_ids and `attempt_index == 0`.
+/// First-write wins; second is rejected with RoundConflict.
+#[tokio::test]
+async fn t_009_b_concurrent_dispatch_first_write_wins() {
+    use std::time::Duration;
+    let svc = OperatorService::new();
+    let svc_for_b = OperatorService {
+        store: svc.store.clone(),
+    };
+
+    let a_handle = tokio::spawn(async move {
+        svc.begin_signing_round(Request::new(make_request(0x11, 0xAA, 0)))
+            .await
+            .map(|r| r.into_inner())
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let b_resp = svc_for_b
+        .begin_signing_round(Request::new(make_request(0x99, 0xAA, 0)))
+        .await
+        .expect("b call")
+        .into_inner();
+    let a_resp = a_handle.await.unwrap().unwrap();
+
+    // A landed first; A is Accepted, B is RoundConflict.
+    assert_eq!(a_resp.outcome, BeginSigningRoundOutcome::Accepted as i32);
+    assert_eq!(b_resp.outcome, BeginSigningRoundOutcome::RoundConflict as i32);
+}
+
+/// T-009-C — post-commit lock: round-1 nonces have been generated;
+/// a smaller round_id arrives. Must reject with RoundConflict (not lex-
+/// switch). Same as `post_commit_lock_rejects_smaller_round_id` above
+/// — kept as an explicit T-009-C label for traceability.
+#[tokio::test]
+async fn t_009_c_post_commit_lock_holds() {
+    let svc = OperatorService::new();
+    svc.begin_signing_round(Request::new(make_request(0xAA, 0x11, 0)))
+        .await
+        .unwrap();
+    {
+        let mut s = svc.store.lock().await;
+        s.mark_in_progress(&[0xAAu8; 32]);
+    }
+    let resp = svc
+        .begin_signing_round(Request::new(make_request(0x01, 0x11, 0)))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(resp.outcome, BeginSigningRoundOutcome::RoundConflict as i32);
+    assert!(!resp.pre_commit_state);
+}
+
+/// T-009-D — round timeout: round started, no round-2 shares within
+/// the timeout window. Operator transitions to `Terminal::TimedOut`,
+/// frees the lock so the next attempt_index can be dispatched.
+#[tokio::test]
+async fn t_009_d_round_timeout_releases_lock() {
+    use causeway_operator::round::Terminal;
+    use causeway_operator::timeout::RoundTimeout;
+    use std::time::Duration;
+
+    let svc = OperatorService::new();
+    svc.begin_signing_round(Request::new(make_request(0xDD, 0x44, 0)))
+        .await
+        .unwrap();
+
+    {
+        let mut s = svc.store.lock().await;
+        assert!(s.mark_in_progress(&[0xDDu8; 32]));
+    }
+    // Arm a fast timer for the test.
+    let _timer = RoundTimeout::arm_with_duration(
+        svc.store.clone(),
+        [0xDDu8; 32],
+        Duration::from_millis(50),
+    );
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    {
+        let s = svc.store.lock().await;
+        let row = s.lookup_by_round_id(&[0xDDu8; 32]).unwrap();
+        assert!(matches!(
+            row.state,
+            causeway_operator::round::RoundState::Terminal(Terminal::TimedOut)
+        ));
+        // Lock is released — `lookup_active` returns None.
+        assert!(s.lookup_active(&[0x44u8; 32]).is_none());
+    }
+
+    // After release, attempt_index = 1 must be accepted.
+    let resp = svc
+        .begin_signing_round(Request::new(make_request(0xDE, 0x44, 1)))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(resp.outcome, BeginSigningRoundOutcome::Accepted as i32);
+}
+
 #[tokio::test]
 async fn malformed_pda_is_rejected() {
     let svc = OperatorService::new();
