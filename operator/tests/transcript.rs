@@ -110,6 +110,54 @@ fn lookup_by_round_id_returns_terminal_records() {
 }
 
 #[test]
+fn t_010_b_terminal_timed_out_also_clears_active_lookup() {
+    let mut store = InMemoryTranscriptStore::new();
+    store.insert_initialized(rid(0xAA), pda(0x11), 0, 0b11111, [0u8; 32], [0u8; 32]);
+    store.mark_in_progress(&rid(0xAA));
+    store.transition_terminal(&rid(0xAA), Terminal::TimedOut, None, None);
+    assert!(store.lookup_active(&pda(0x11)).is_none());
+}
+
+#[test]
+fn t_010_b_terminal_identifiable_abort_records_aborted_index() {
+    let mut store = InMemoryTranscriptStore::new();
+    store.insert_initialized(rid(0xAA), pda(0x11), 0, 0b11111, [0u8; 32], [0u8; 32]);
+    store.mark_in_progress(&rid(0xAA));
+    store.transition_terminal(
+        &rid(0xAA),
+        Terminal::IdentifiableAbort {
+            aborted_operator_index: 3,
+        },
+        None,
+        None,
+    );
+    let row = store
+        .lookup_by_round_id(&rid(0xAA))
+        .expect("aborted round still findable by round_id");
+    match row.state {
+        RoundState::Terminal(Terminal::IdentifiableAbort {
+            aborted_operator_index,
+        }) => {
+            // The InMemoryTranscriptStore propagates the variant through
+            // `enter_terminal`, which preserves the aborted index.
+            assert_eq!(aborted_operator_index, 3);
+        }
+        other => panic!("expected IdentifiableAbort, got {other:?}"),
+    }
+}
+
+#[test]
+fn cannot_re_terminate_an_already_terminal_round() {
+    let mut store = InMemoryTranscriptStore::new();
+    store.insert_initialized(rid(0xAA), pda(0x11), 0, 0b11111, [0u8; 32], [0u8; 32]);
+    store.transition_terminal(&rid(0xAA), Terminal::TimedOut, None, None);
+    assert!(
+        !store.transition_terminal(&rid(0xAA), Terminal::Completed, None, None),
+        "second terminal transition must reject"
+    );
+}
+
+#[test]
 #[ignore]
 fn t_010_a_live_postgres_round_trip() {
     eprintln!("live Postgres round-trip — gate on Day 11 harness; skipped here");
