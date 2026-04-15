@@ -41,6 +41,12 @@ rand = "0.8"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util"] }
+# We don't depend on the `causeway` program crate directly — anchor's
+# transitive zeroize <1.4 pin conflicts with our zeroize 1.3 baseline,
+# and even the unified pin breaks frost-secp256k1-tr's expectations.
+# Instead, we cross-check the I4 payload-hash via JSON test vectors
+# committed alongside the program crate (see `programs/causeway/tests/
+# fixtures/payload_hash_vectors.json`).
 
 [build-dependencies]
 tonic-build = "0.12"
