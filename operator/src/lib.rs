@@ -4,5 +4,6 @@
 //! daemon; tests pull them in via `causeway_operator::…`.
 
 pub mod db;
+pub mod round;
 pub mod secret;
 pub mod share_db;
