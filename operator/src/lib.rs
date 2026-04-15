@@ -3,6 +3,7 @@
 //! The binary in `main.rs` re-exports these modules for the running
 //! daemon; tests pull them in via `causeway_operator::…`.
 
+pub mod attestation;
 pub mod db;
 pub mod grpc;
 pub mod round;
