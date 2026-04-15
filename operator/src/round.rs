@@ -128,6 +128,26 @@ pub fn enter_terminal(state: RoundState, terminal: Terminal) -> Result<RoundStat
     }
 }
 
+/// Pre-commit lex tiebreak (spec §8.1).
+///
+/// When two coordinators concurrently dispatch different round_ids for
+/// the same PDA at `attempt_index == 0`, and neither has yet committed
+/// cryptographic state on this operator, the operator deterministically
+/// picks the **smaller** round_id (treated as a 32-byte big-endian
+/// integer). The other coordinator's request is deferred.
+///
+/// This is the coordinator-side helper; the operator's
+/// `evaluate_dispatch` returns `PreCommitConflict { active }` and the
+/// coordinator with the larger round_id sees that, defers, then retries
+/// at `attempt_index = 1` once the active round terminates.
+pub fn lex_tiebreak_winner(a: &RoundId, b: &RoundId) -> RoundId {
+    if a < b {
+        *a
+    } else {
+        *b
+    }
+}
+
 /// Decide whether a newly-arrived `(round_id, attempt_index)` tuple may
 /// supersede an existing record for the same PDA. Returns `Ok(())` when
 /// the new round may be accepted; otherwise the precise rejection
@@ -242,6 +262,31 @@ mod tests {
     fn cannot_re_terminate_a_terminal_round() {
         let s = RoundState::Terminal(Terminal::Completed);
         assert!(enter_terminal(s, Terminal::TimedOut).is_err());
+    }
+
+    #[test]
+    fn lex_tiebreak_picks_smaller_big_endian() {
+        let a = rid(0x01);
+        let b = rid(0xFF);
+        assert_eq!(lex_tiebreak_winner(&a, &b), a);
+        assert_eq!(lex_tiebreak_winner(&b, &a), a, "commutative");
+    }
+
+    #[test]
+    fn lex_tiebreak_treats_arrays_as_big_endian() {
+        // Two ids that differ only at byte 0 — that byte dominates.
+        let mut a = [0u8; 32];
+        a[0] = 0x10;
+        let mut b = [0u8; 32];
+        b[0] = 0x20;
+        b[31] = 0xFF; // smaller-significance byte; doesn't change the winner
+        assert_eq!(lex_tiebreak_winner(&a, &b), a);
+    }
+
+    #[test]
+    fn lex_tiebreak_equal_ids_returns_self() {
+        let a = rid(0x55);
+        assert_eq!(lex_tiebreak_winner(&a, &a), a);
     }
 
     #[test]
