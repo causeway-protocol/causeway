@@ -8,3 +8,4 @@ pub mod round;
 pub mod secret;
 pub mod share_db;
 pub mod transcript;
+pub mod validation;
