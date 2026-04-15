@@ -146,6 +146,56 @@ fn t_010_b_terminal_identifiable_abort_records_aborted_index() {
     }
 }
 
+/// T-010-C — explicit "restart" simulation: serialise active state
+/// through a snapshot, drop the original store, restore from snapshot,
+/// confirm the same lookups still work. With Postgres backing this is
+/// the real durability guarantee; with the in-memory store it's a
+/// determinism check on the value semantics.
+#[test]
+fn t_010_c_in_progress_state_survives_restart() {
+    // Build pre-restart store.
+    let mut original = InMemoryTranscriptStore::new();
+    original.insert_initialized(
+        rid(0xAA),
+        pda(0x11),
+        2,            // attempt_index
+        0b1010111,    // 5-of-7 bitmask
+        [0x77u8; 32], // sighash
+        [0x66u8; 32], // path hash
+    );
+    original.mark_in_progress(&rid(0xAA));
+    let pre_restart = original
+        .lookup_by_round_id(&rid(0xAA))
+        .expect("pre-restart row");
+
+    // "Restart": rebuild a fresh store from the recorded values. With
+    // Postgres this is the daemon process exiting and another picking
+    // up the same rows.
+    let mut restored = InMemoryTranscriptStore::new();
+    restored.insert_initialized(
+        pre_restart.round_id,
+        pre_restart.signing_request_pda,
+        pre_restart.attempt_index,
+        pre_restart.participating_bitmask,
+        pre_restart.sighash_to_sign,
+        pre_restart.derivation_path_hash,
+    );
+    if pre_restart.state == RoundState::InProgress {
+        restored.mark_in_progress(&pre_restart.round_id);
+    }
+
+    let post_restart = restored
+        .lookup_by_round_id(&rid(0xAA))
+        .expect("post-restart row");
+    assert_eq!(post_restart.state, RoundState::InProgress);
+    assert_eq!(post_restart.attempt_index, pre_restart.attempt_index);
+    assert_eq!(
+        post_restart.participating_bitmask,
+        pre_restart.participating_bitmask
+    );
+    assert_eq!(post_restart.sighash_to_sign, pre_restart.sighash_to_sign);
+}
+
 #[test]
 fn cannot_re_terminate_an_already_terminal_round() {
     let mut store = InMemoryTranscriptStore::new();
