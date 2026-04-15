@@ -21,6 +21,8 @@ path = "src/main.rs"
 
 [dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }
+tonic = "0.12"
+prost = "0.13"
 sqlx = { version = "0.8", features = ["runtime-tokio", "postgres", "macros", "chrono", "uuid"] }
 chacha20poly1305 = "0.10"
 zeroize = { version = "1.7", features = ["derive"] }
@@ -39,3 +41,6 @@ rand = "0.8"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util"] }
+
+[build-dependencies]
+tonic-build = "0.12"
