@@ -66,6 +66,47 @@ pub fn exclude_byzantine_operator(online: &[bool; 7], aborted_index: u8) -> [boo
     next
 }
 
+/// Plan the next dispatch after a byzantine abort.
+///
+/// Returns the new `[bool; 7]` online snapshot (with the byzantine
+/// operator excluded), the next `attempt_index`, and a verdict. If
+/// excluding the byzantine operator drops the online count below
+/// `k_sig`, we can't dispatch — caller should let the request expire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NextDispatchPlan {
+    Dispatch {
+        online: [bool; 7],
+        next_attempt_index: u8,
+    },
+    InsufficientOperators,
+    GiveUp,
+}
+
+pub fn plan_after_byzantine(
+    current_online: &[bool; 7],
+    current_attempt_index: u8,
+    aborted_operator_index: u8,
+    k_sig: u8,
+) -> NextDispatchPlan {
+    let next_online = exclude_byzantine_operator(current_online, aborted_operator_index);
+    let online_count: u8 = next_online.iter().filter(|b| **b).count() as u8;
+    if online_count < k_sig {
+        return NextDispatchPlan::InsufficientOperators;
+    }
+    match decide_retry(
+        current_attempt_index,
+        RetryReason::IdentifiableAbort {
+            aborted_operator_index,
+        },
+    ) {
+        RetryDecision::Retry { next_attempt_index } => NextDispatchPlan::Dispatch {
+            online: next_online,
+            next_attempt_index,
+        },
+        RetryDecision::GiveUp => NextDispatchPlan::GiveUp,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,5 +158,35 @@ mod tests {
         let online = [true; 7];
         let next = exclude_byzantine_operator(&online, 99);
         assert_eq!(next, online);
+    }
+
+    #[test]
+    fn plan_after_byzantine_dispatches_with_excluded_operator() {
+        let plan = plan_after_byzantine(&[true; 7], 0, 3, 5);
+        match plan {
+            NextDispatchPlan::Dispatch {
+                online,
+                next_attempt_index,
+            } => {
+                assert!(!online[3]);
+                assert_eq!(next_attempt_index, 1);
+                assert_eq!(online.iter().filter(|b| **b).count(), 6);
+            }
+            other => panic!("expected Dispatch, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn plan_after_byzantine_returns_insufficient_when_below_k() {
+        // 5 online; excluding one byzantine → 4 < k_sig=5.
+        let online = [true, true, false, true, false, true, true];
+        let plan = plan_after_byzantine(&online, 0, 0, 5);
+        assert_eq!(plan, NextDispatchPlan::InsufficientOperators);
+    }
+
+    #[test]
+    fn plan_after_byzantine_gives_up_at_max_retries() {
+        let plan = plan_after_byzantine(&[true; 7], MAX_RETRIES, 3, 5);
+        assert_eq!(plan, NextDispatchPlan::GiveUp);
     }
 }
