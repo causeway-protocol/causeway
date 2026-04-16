@@ -35,6 +35,33 @@ pub enum ComputeBudgetPolicy {
     SetLimit(u32),
 }
 
+/// Solana defaults / ceilings. Mirror of the on-chain runtime constants.
+pub const DEFAULT_CU_BUDGET: u32 = 200_000;
+pub const MAX_CU_BUDGET: u32 = 1_400_000;
+
+/// Decide the compute-budget policy from the worst-case CU measurement.
+/// Returns `Err` when the worst case exceeds the runtime ceiling — the
+/// caller must STOP per spec §13 and revisit the verification structure.
+pub fn pick_compute_budget(worst_case_cu: u32) -> Result<ComputeBudgetPolicy, BudgetError> {
+    if worst_case_cu > MAX_CU_BUDGET {
+        return Err(BudgetError::ExceedsRuntimeCeiling { worst_case_cu });
+    }
+    if worst_case_cu <= DEFAULT_CU_BUDGET {
+        Ok(ComputeBudgetPolicy::Default)
+    } else {
+        // Set the limit a bit above the worst case so transient cost
+        // jitter doesn't push transactions into runtime aborts.
+        let target = ((worst_case_cu as u64) * 12 / 10) as u32;
+        Ok(ComputeBudgetPolicy::SetLimit(target.min(MAX_CU_BUDGET)))
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum BudgetError {
+    #[error("worst-case CU {worst_case_cu} exceeds runtime ceiling {MAX_CU_BUDGET}")]
+    ExceedsRuntimeCeiling { worst_case_cu: u32 },
+}
+
 /// One inline Ed25519 verification instruction's data field. The wrapper
 /// `Instruction` is constructed in `main.rs`.
 #[derive(Debug, Clone)]
@@ -234,6 +261,51 @@ mod tests {
                 assert_eq!(need, 5);
             }
             other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn pick_compute_budget_default_under_200k() {
+        assert_eq!(
+            pick_compute_budget(150_000).unwrap(),
+            ComputeBudgetPolicy::Default
+        );
+        assert_eq!(
+            pick_compute_budget(DEFAULT_CU_BUDGET).unwrap(),
+            ComputeBudgetPolicy::Default,
+            "exactly at the default boundary stays default"
+        );
+    }
+
+    #[test]
+    fn pick_compute_budget_sets_limit_with_20pct_headroom() {
+        let policy = pick_compute_budget(300_000).unwrap();
+        match policy {
+            ComputeBudgetPolicy::SetLimit(n) => {
+                assert_eq!(n, 360_000, "20% headroom over 300K");
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn pick_compute_budget_clamps_to_runtime_ceiling() {
+        let policy = pick_compute_budget(1_300_000).unwrap();
+        match policy {
+            ComputeBudgetPolicy::SetLimit(n) => {
+                assert_eq!(n, MAX_CU_BUDGET, "headroom would exceed ceiling — clamp");
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn pick_compute_budget_above_ceiling_errors() {
+        let err = pick_compute_budget(MAX_CU_BUDGET + 1).unwrap_err();
+        match err {
+            BudgetError::ExceedsRuntimeCeiling { worst_case_cu } => {
+                assert_eq!(worst_case_cu, MAX_CU_BUDGET + 1);
+            }
         }
     }
 
