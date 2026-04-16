@@ -1,0 +1,40 @@
+[package]
+name = "causeway-coordinator"
+version = "0.1.0"
+edition = "2021"
+authors = ["Causeway contributors"]
+license = "Apache-2.0"
+repository = "https://github.com/causeway-protocol/causeway"
+description = "Causeway coordinator daemon — subset selection, dispatch, complete_signing publication"
+
+# Standalone crate: same zeroize-conflict reasoning as the operator
+# crate; we keep both outside the workspace and depend on shared
+# code via path.
+
+[lib]
+name = "causeway_coordinator"
+path = "src/lib.rs"
+
+[[bin]]
+name = "causeway-coordinator"
+path = "src/main.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }
+tonic = "0.12"
+prost = "0.13"
+sha2 = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+hex = "0.4"
+thiserror = "1"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+rand = "0.8"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util"] }
+
+[build-dependencies]
+tonic-build = "0.12"
