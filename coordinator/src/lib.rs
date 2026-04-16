@@ -1,5 +1,6 @@
 //! Causeway coordinator daemon — library surface.
 
+pub mod conflict;
 pub mod dispatch;
 pub mod heartbeat;
 pub mod observer;
