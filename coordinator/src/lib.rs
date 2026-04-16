@@ -2,6 +2,7 @@
 
 pub mod conflict;
 pub mod dispatch;
+pub mod ed25519_ix;
 pub mod heartbeat;
 pub mod observer;
 pub mod retry;
