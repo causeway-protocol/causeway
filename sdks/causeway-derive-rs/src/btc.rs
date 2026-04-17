@@ -19,19 +19,25 @@ use thiserror::Error;
 use crate::path::Canonical;
 use crate::tweak::{apply_tweak, TweakError};
 
+/// Network selector for P2TR address encoding.
+///
+/// Causeway's M1.0 demo path targets **Bitcoin Testnet4** specifically
+/// (BIP-94, the relaunched testnet from 2024). Testnet4 shares the
+/// `tb` HRP with signet and the legacy testnet3, so the encoded
+/// address bytes are identical across the testnet flavours — the
+/// distinction is the network the transaction is broadcast to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Network {
     Mainnet,
-    Signet,
-    Regtest,
+    /// Bitcoin Testnet4 (BIP-94). Same `tb` HRP as testnet3/signet.
+    Testnet4,
 }
 
 impl Network {
     fn hrp(self) -> Hrp {
         match self {
             Network::Mainnet => Hrp::parse_unchecked("bc"),
-            Network::Signet => Hrp::parse_unchecked("tb"),
-            Network::Regtest => Hrp::parse_unchecked("bcrt"),
+            Network::Testnet4 => Hrp::parse_unchecked("tb"),
         }
     }
 }
@@ -126,9 +132,9 @@ mod tests {
     }
 
     #[test]
-    fn signet_address_starts_with_tb1p() {
+    fn testnet4_address_starts_with_tb1p() {
         let path = canonicalize_path(&[b"alice"]).unwrap();
-        let addr = derive_btc_address(&vault_one(), &[0x42u8; 32], &path, Network::Signet).unwrap();
+        let addr = derive_btc_address(&vault_one(), &[0x42u8; 32], &path, Network::Testnet4).unwrap();
         assert!(addr.starts_with("tb1p"));
     }
 
@@ -140,16 +146,9 @@ mod tests {
     }
 
     #[test]
-    fn regtest_address_starts_with_bcrt1p() {
-        let path = canonicalize_path(&[b"alice"]).unwrap();
-        let addr = derive_btc_address(&vault_one(), &[0x42u8; 32], &path, Network::Regtest).unwrap();
-        assert!(addr.starts_with("bcrt1p"));
-    }
-
-    #[test]
     fn address_round_trips_through_decode() {
         let path = canonicalize_path(&[b"alice"]).unwrap();
-        let addr = derive_btc_address(&vault_one(), &[0x42u8; 32], &path, Network::Signet).unwrap();
+        let addr = derive_btc_address(&vault_one(), &[0x42u8; 32], &path, Network::Testnet4).unwrap();
         let (hrp, x_only) = decode_p2tr(&addr).unwrap();
         assert_eq!(hrp, "tb");
         assert_eq!(x_only.len(), 32);
@@ -160,9 +159,9 @@ mod tests {
         let path_a = canonicalize_path(&[b"alice"]).unwrap();
         let path_b = canonicalize_path(&[b"bob"]).unwrap();
         let a =
-            derive_btc_address(&vault_one(), &[0x42u8; 32], &path_a, Network::Signet).unwrap();
+            derive_btc_address(&vault_one(), &[0x42u8; 32], &path_a, Network::Testnet4).unwrap();
         let b =
-            derive_btc_address(&vault_one(), &[0x42u8; 32], &path_b, Network::Signet).unwrap();
+            derive_btc_address(&vault_one(), &[0x42u8; 32], &path_b, Network::Testnet4).unwrap();
         assert_ne!(a, b);
     }
 }
