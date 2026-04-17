@@ -19,5 +19,8 @@
 //! fixtures under `programs/causeway/tests/fixtures/` are the cross-
 //! implementation source of truth.
 
+pub mod btc;
 pub mod path;
 pub mod tweak;
+
+pub use btc::Network;
