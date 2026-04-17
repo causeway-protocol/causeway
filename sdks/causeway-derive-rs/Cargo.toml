@@ -1,0 +1,24 @@
+[package]
+name = "causeway-derive"
+version = "0.1.0"
+edition = "2021"
+authors = ["Causeway contributors"]
+license = "Apache-2.0"
+repository = "https://github.com/causeway-protocol/causeway"
+description = "Off-chain Causeway address derivation — pure Rust, no Solana dependencies"
+
+# Standalone crate. The whole point of this SDK is to be importable
+# from any Rust tool (CLI, wallet, indexer) WITHOUT pulling in
+# `solana-program` or anchor's transitive deps. Hence: not a workspace
+# member, dep tree is just k256 + sha2 + bech32 + thiserror.
+
+[dependencies]
+sha2 = "0.10"
+k256 = { version = "0.13", features = ["arithmetic"] }
+bech32 = "0.11"
+thiserror = "1"
+hex = "0.4"
+
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

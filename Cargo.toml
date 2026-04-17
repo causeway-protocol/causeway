@@ -8,6 +8,7 @@ exclude = [
     "crypto/frost-btc",
     "operator",
     "coordinator",
+    "sdks/causeway-derive-rs",
 ]
 
 [workspace.package]

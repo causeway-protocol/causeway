@@ -15,12 +15,14 @@ check:
 	cd crypto/frost-btc && cargo check --all-targets
 	cd operator && cargo check --all-targets
 	cd coordinator && cargo check --all-targets
+	cd sdks/causeway-derive-rs && cargo check --all-targets
 
 test:
 	cargo test --workspace
 	cd crypto/frost-btc && cargo test
 	cd operator && cargo test
 	cd coordinator && cargo test
+	cd sdks/causeway-derive-rs && cargo test
 
 build:
 	anchor build
