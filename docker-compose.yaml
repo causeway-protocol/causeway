@@ -1,0 +1,107 @@
+# Causeway local stack.
+#
+# Brings up everything needed to run the demo end-to-end on a developer
+# laptop: Postgres for operator state, solana-test-validator for the
+# on-chain program, bitcoind on testnet4 for BTC-side broadcast, plus
+# 7 operator containers, 2 coordinator containers, and one-shot
+# initialisation containers (program deploy, DKG ceremony).
+#
+# Quick start:
+#   $ make build       # build all images (anchor + 3 daemons)
+#   $ docker compose up
+#
+# Then drive the demo with `cargo run -p causeway-demo` (lands Day 11).
+
+name: causeway
+
+services:
+  # -----------------------------------------------------------------
+  # Postgres — single instance with one logical DB per operator.
+  # -----------------------------------------------------------------
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: causeway
+      POSTGRES_PASSWORD: causeway_dev
+      POSTGRES_DB: causeway_operator_0
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./docker/postgres-init.sh:/docker-entrypoint-initdb.d/01-create-operator-dbs.sh:ro
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U causeway"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  # -----------------------------------------------------------------
+  # Solana test validator — a fresh local cluster per `up`.
+  # The deployer container loads the Causeway + tenant-demo programs
+  # into this validator at startup.
+  # -----------------------------------------------------------------
+  solana-validator:
+    image: solanafoundation/solana:v2.0.18
+    command:
+      - solana-test-validator
+      - --reset
+      - --rpc-port=8899
+      - --bind-address=0.0.0.0
+      - --ledger=/var/solana/ledger
+    volumes:
+      - solana-ledger:/var/solana/ledger
+    ports:
+      - "8899:8899"   # RPC
+      - "8900:8900"   # WebSocket
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8899/health"]
+      interval: 2s
+      timeout: 2s
+      retries: 60
+
+  # -----------------------------------------------------------------
+  # Bitcoin node — testnet4. Requires the host to have testnet4
+  # peers reachable; sync on first boot takes ~5–10 minutes.
+  # -----------------------------------------------------------------
+  bitcoind:
+    image: bitcoin/bitcoin:27
+    command:
+      - bitcoind
+      - -testnet4
+      - -server=1
+      - -rpcuser=causeway
+      - -rpcpassword=causeway_dev
+      - -rpcbind=0.0.0.0:48332
+      - -rpcallowip=0.0.0.0/0
+      - -txindex=1
+      - -fallbackfee=0.00001
+    volumes:
+      - bitcoin-data:/home/bitcoin/.bitcoin
+    ports:
+      - "48332:48332"   # RPC
+      - "48333:48333"   # P2P (testnet4)
+    healthcheck:
+      test: ["CMD", "bitcoin-cli", "-testnet4", "-rpcuser=causeway", "-rpcpassword=causeway_dev", "getblockchaininfo"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+  # -----------------------------------------------------------------
+  # One-shot deployer: loads BPF artefacts into the validator.
+  # -----------------------------------------------------------------
+  programs-deploy:
+    image: causeway-programs-artefacts:latest   # built from programs/Dockerfile
+    depends_on:
+      solana-validator:
+        condition: service_healthy
+    volumes:
+      - ./docker/deploy-programs.sh:/deploy.sh:ro
+      - solana-keypairs:/var/causeway/keypairs
+    entrypoint: ["/deploy.sh"]
+    restart: "no"
+
+volumes:
+  postgres-data:
+  solana-ledger:
+  bitcoin-data:
+  solana-keypairs:
