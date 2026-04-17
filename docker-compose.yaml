@@ -87,6 +87,141 @@ services:
       retries: 60
 
   # -----------------------------------------------------------------
+  # 7 operator daemons. Each gets its own logical Postgres DB and a
+  # unique gRPC port (50051..50057). Identity keypairs live in
+  # ./docker/operators/<i>.keypair and are mounted read-only.
+  # -----------------------------------------------------------------
+  operator-0:
+    build:
+      context: .
+      dockerfile: operator/Dockerfile
+    image: causeway-operator:latest
+    depends_on:
+      postgres:
+        condition: service_healthy
+      solana-validator:
+        condition: service_healthy
+    environment:
+      CAUSEWAY_OPERATOR_DB_URL: postgres://causeway:causeway_dev@postgres:5432/causeway_operator_0
+      CAUSEWAY_OPERATOR_INDEX: "0"
+      CAUSEWAY_OPERATOR_GRPC_BIND: "0.0.0.0:50051"
+      CAUSEWAY_SOLANA_RPC_URL: http://solana-validator:8899
+      RUST_LOG: info,causeway_operator=debug
+    ports:
+      - "50051:50051"
+
+  operator-1:
+    image: causeway-operator:latest
+    depends_on: { postgres: { condition: service_healthy } }
+    environment:
+      CAUSEWAY_OPERATOR_DB_URL: postgres://causeway:causeway_dev@postgres:5432/causeway_operator_1
+      CAUSEWAY_OPERATOR_INDEX: "1"
+      CAUSEWAY_OPERATOR_GRPC_BIND: "0.0.0.0:50052"
+      CAUSEWAY_SOLANA_RPC_URL: http://solana-validator:8899
+      RUST_LOG: info,causeway_operator=debug
+    ports: ["50052:50052"]
+
+  operator-2:
+    image: causeway-operator:latest
+    depends_on: { postgres: { condition: service_healthy } }
+    environment:
+      CAUSEWAY_OPERATOR_DB_URL: postgres://causeway:causeway_dev@postgres:5432/causeway_operator_2
+      CAUSEWAY_OPERATOR_INDEX: "2"
+      CAUSEWAY_OPERATOR_GRPC_BIND: "0.0.0.0:50053"
+      CAUSEWAY_SOLANA_RPC_URL: http://solana-validator:8899
+      RUST_LOG: info,causeway_operator=debug
+    ports: ["50053:50053"]
+
+  operator-3:
+    image: causeway-operator:latest
+    depends_on: { postgres: { condition: service_healthy } }
+    environment:
+      CAUSEWAY_OPERATOR_DB_URL: postgres://causeway:causeway_dev@postgres:5432/causeway_operator_3
+      CAUSEWAY_OPERATOR_INDEX: "3"
+      CAUSEWAY_OPERATOR_GRPC_BIND: "0.0.0.0:50054"
+      CAUSEWAY_SOLANA_RPC_URL: http://solana-validator:8899
+      RUST_LOG: info,causeway_operator=debug
+    ports: ["50054:50054"]
+
+  operator-4:
+    image: causeway-operator:latest
+    depends_on: { postgres: { condition: service_healthy } }
+    environment:
+      CAUSEWAY_OPERATOR_DB_URL: postgres://causeway:causeway_dev@postgres:5432/causeway_operator_4
+      CAUSEWAY_OPERATOR_INDEX: "4"
+      CAUSEWAY_OPERATOR_GRPC_BIND: "0.0.0.0:50055"
+      CAUSEWAY_SOLANA_RPC_URL: http://solana-validator:8899
+      RUST_LOG: info,causeway_operator=debug
+    ports: ["50055:50055"]
+
+  operator-5:
+    image: causeway-operator:latest
+    depends_on: { postgres: { condition: service_healthy } }
+    environment:
+      CAUSEWAY_OPERATOR_DB_URL: postgres://causeway:causeway_dev@postgres:5432/causeway_operator_5
+      CAUSEWAY_OPERATOR_INDEX: "5"
+      CAUSEWAY_OPERATOR_GRPC_BIND: "0.0.0.0:50056"
+      CAUSEWAY_SOLANA_RPC_URL: http://solana-validator:8899
+      RUST_LOG: info,causeway_operator=debug
+    ports: ["50056:50056"]
+
+  operator-6:
+    image: causeway-operator:latest
+    depends_on: { postgres: { condition: service_healthy } }
+    environment:
+      CAUSEWAY_OPERATOR_DB_URL: postgres://causeway:causeway_dev@postgres:5432/causeway_operator_6
+      CAUSEWAY_OPERATOR_INDEX: "6"
+      CAUSEWAY_OPERATOR_GRPC_BIND: "0.0.0.0:50057"
+      CAUSEWAY_SOLANA_RPC_URL: http://solana-validator:8899
+      RUST_LOG: info,causeway_operator=debug
+    ports: ["50057:50057"]
+
+  # -----------------------------------------------------------------
+  # 2 coordinator daemons running concurrently — the dual-active
+  # design from spec §8.1. Both subscribe to the same Solana RPC and
+  # call into the same 7 operators; the round-id conflict resolution
+  # in `round.rs` collapses concurrent dispatches cleanly.
+  # -----------------------------------------------------------------
+  coordinator-a:
+    build:
+      context: .
+      dockerfile: coordinator/Dockerfile
+    image: causeway-coordinator:latest
+    depends_on:
+      - operator-0
+      - operator-1
+      - operator-2
+      - operator-3
+      - operator-4
+      - operator-5
+      - operator-6
+    environment:
+      CAUSEWAY_COORDINATOR_LABEL: a
+      CAUSEWAY_SOLANA_RPC_URL: http://solana-validator:8899
+      CAUSEWAY_SOLANA_WS_URL: ws://solana-validator:8900
+      CAUSEWAY_OPERATOR_ENDPOINTS: "operator-0:50051,operator-1:50052,operator-2:50053,operator-3:50054,operator-4:50055,operator-5:50056,operator-6:50057"
+      CAUSEWAY_BITCOIND_RPC: http://causeway:causeway_dev@bitcoind:48332
+      RUST_LOG: info,causeway_coordinator=debug
+
+  coordinator-b:
+    image: causeway-coordinator:latest
+    depends_on:
+      - operator-0
+      - operator-1
+      - operator-2
+      - operator-3
+      - operator-4
+      - operator-5
+      - operator-6
+    environment:
+      CAUSEWAY_COORDINATOR_LABEL: b
+      CAUSEWAY_SOLANA_RPC_URL: http://solana-validator:8899
+      CAUSEWAY_SOLANA_WS_URL: ws://solana-validator:8900
+      CAUSEWAY_OPERATOR_ENDPOINTS: "operator-0:50051,operator-1:50052,operator-2:50053,operator-3:50054,operator-4:50055,operator-5:50056,operator-6:50057"
+      CAUSEWAY_BITCOIND_RPC: http://causeway:causeway_dev@bitcoind:48332
+      RUST_LOG: info,causeway_coordinator=debug
+
+  # -----------------------------------------------------------------
   # One-shot deployer: loads BPF artefacts into the validator.
   # -----------------------------------------------------------------
   programs-deploy:
