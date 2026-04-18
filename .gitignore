@@ -37,6 +37,8 @@ build/
 *.sqlite3
 operator-data/
 coordinator-data/
+dkg-output/
+cli/dkg-output/
 
 # Planning, design notes, scratch — never tracked
 docs/
