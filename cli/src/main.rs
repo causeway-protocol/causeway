@@ -21,6 +21,7 @@ use tracing_subscriber::{fmt, EnvFilter};
 
 mod bitcoind;
 mod config;
+mod solana_rpc;
 
 #[derive(Parser, Debug)]
 #[command(name = "causeway-demo", version, about = "Causeway end-to-end demo driver")]
