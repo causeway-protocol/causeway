@@ -22,9 +22,18 @@ docker/                   compose-stack init scripts (postgres dbs, program depl
 ## Local build (no Docker)
 
 ```sh
-make check       # type-check across all crates
-make test        # run all unit + integration tests
-make build       # full anchor BPF build (requires solana CLI)
+make check            # type-check across all crates
+make test             # run all unit + integration tests
+make build-programs   # produce target/deploy/{causeway,tenant_demo}.so
+```
+
+`make build-programs` requires the Solana CLI and Anchor 0.30.1 on
+your `PATH`. Install via:
+
+```sh
+sh -c "$(curl -sSfL https://release.anza.xyz/v2.0.18/install)"
+cargo install --git https://github.com/coral-xyz/anchor --tag v0.30.1 avm --locked --force
+avm install 0.30.1 && avm use 0.30.1
 ```
 
 ## Local stack (Docker)
@@ -34,11 +43,17 @@ on a single laptop: Postgres + solana-test-validator + bitcoind on
 testnet4 + 7 operator daemons + 2 coordinator daemons.
 
 ```sh
-make docker-build   # build operator/coordinator/anchor images
-make docker-up      # start postgres, validator, bitcoind, all daemons
-make docker-logs    # tail operator + coordinator logs
-make docker-down    # tear it all down (drops volumes)
+make build-programs   # produce BPF .so files on the host (one time)
+make docker-build     # build operator + coordinator images
+make docker-up        # start postgres, validator, bitcoind, all daemons
+make docker-logs      # tail operator + coordinator logs
+make docker-down      # tear it all down (drops volumes)
 ```
+
+The on-chain programs are built on the host rather than inside Docker.
+Anchor 0.30.1's transitive dependency tree is fragile under Apple
+Silicon Rosetta emulation; the host anchor toolchain is the standard
+workflow and is reliable.
 
 The first `docker-up` syncs `bitcoind` against testnet4, which takes
 ~5–10 minutes. Subsequent `up` invocations reuse the synced data via

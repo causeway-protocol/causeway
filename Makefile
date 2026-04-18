@@ -1,21 +1,21 @@
-.PHONY: help check test build idl fmt clippy clean \
+.PHONY: help check test build build-programs idl fmt clippy clean \
         docker-build docker-up docker-down docker-logs
 
 help:
 	@echo "Causeway development targets:"
-	@echo "  make check         fast type-check across all crates"
-	@echo "  make test          run all unit + integration tests"
-	@echo "  make build         full anchor BPF build (requires solana CLI)"
-	@echo "  make idl           regenerate Anchor IDL JSON"
-	@echo "  make fmt           run rustfmt"
-	@echo "  make clippy        run clippy with -D warnings"
-	@echo "  make clean         cargo clean"
+	@echo "  make check           fast type-check across all crates"
+	@echo "  make test            run all unit + integration tests"
+	@echo "  make build-programs  build BPF .so files via host anchor (run before docker-up)"
+	@echo "  make idl             regenerate Anchor IDL JSON"
+	@echo "  make fmt             run rustfmt"
+	@echo "  make clippy          run clippy with -D warnings"
+	@echo "  make clean           cargo clean"
 	@echo
 	@echo "Local stack (Docker):"
-	@echo "  make docker-build  build all images (programs/operator/coordinator)"
-	@echo "  make docker-up     start the local stack (postgres, validator, bitcoind, daemons)"
-	@echo "  make docker-down   stop and remove containers + volumes"
-	@echo "  make docker-logs   follow logs from operator + coordinator containers"
+	@echo "  make docker-build    build operator + coordinator images"
+	@echo "  make docker-up       start the local stack (postgres, validator, bitcoind, daemons)"
+	@echo "  make docker-down     stop and remove containers + volumes"
+	@echo "  make docker-logs     follow logs from operator + coordinator containers"
 
 check:
 	cargo check --workspace --all-targets
@@ -33,7 +33,10 @@ test:
 	cd sdks/causeway-derive-rs && cargo test
 	cd cli && cargo test --bin causeway-demo
 
-build:
+build-programs:
+	# Build BPF .so files via host anchor toolchain. Run before
+	# `make docker-up`; the compose stack's programs-deploy step
+	# bind-mounts ./target/deploy/ into the validator container.
 	anchor build
 
 idl:
@@ -49,11 +52,17 @@ clean:
 	cargo clean
 
 docker-build:
-	docker build -f programs/Dockerfile -t causeway-programs-artefacts:latest .
+	# Operator and coordinator are pure Rust and build native arm64
+	# fine. The on-chain programs are NOT built in Docker — see
+	# `make build-programs` for the host build path.
 	docker build -f operator/Dockerfile -t causeway-operator:latest .
 	docker build -f coordinator/Dockerfile -t causeway-coordinator:latest .
 
 docker-up:
+	# Ensure the bind-mount target exists. If you haven't run
+	# `make build-programs` yet, the deployer step will report
+	# missing artefacts and fail loudly — that's the signal.
+	@mkdir -p target/deploy
 	docker compose up -d
 	@echo "Waiting for stack to come up..."
 	@docker compose ps

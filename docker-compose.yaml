@@ -41,7 +41,10 @@ services:
   # into this validator at startup.
   # -----------------------------------------------------------------
   solana-validator:
-    image: solanafoundation/solana:v2.0.18
+    # Anza ships an `anzaxyz/agave` image that bundles solana-test-validator.
+    # The Solana Foundation does not publish official Docker images.
+    image: anzaxyz/agave:v2.0.18
+    platform: linux/amd64    # arm64 hosts run via emulation; image is amd64-only
     command:
       - solana-test-validator
       - --reset
@@ -222,15 +225,30 @@ services:
       RUST_LOG: info,causeway_coordinator=debug
 
   # -----------------------------------------------------------------
-  # One-shot deployer: loads BPF artefacts into the validator.
+  # One-shot deployer: loads pre-built BPF artefacts into the
+  # validator.
+  #
+  # The .so files are produced on the HOST via `make build-programs`
+  # (which calls `anchor build` against your locally-installed
+  # Solana toolchain). Building anchor programs inside Docker on
+  # Apple Silicon is brittle — anchor 0.30.1's transitive deps
+  # don't compose cleanly under any Rust pin available on the
+  # rust:slim base images. The host build is the standard anchor
+  # workflow and is reliable.
+  #
+  # Run `make build-programs` BEFORE `make docker-up`.
   # -----------------------------------------------------------------
   programs-deploy:
-    image: causeway-programs-artefacts:latest   # built from programs/Dockerfile
+    image: anzaxyz/agave:v2.0.18
+    platform: linux/amd64
     depends_on:
       solana-validator:
         condition: service_healthy
     volumes:
       - ./docker/deploy-programs.sh:/deploy.sh:ro
+      - ./target/deploy:/artefacts:ro
+      - ./programs/causeway/keypair.json:/artefacts/causeway-keypair.json:ro
+      - ./programs/tenant-demo/keypair.json:/artefacts/tenant_demo-keypair.json:ro
       - solana-keypairs:/var/causeway/keypairs
     entrypoint: ["/deploy.sh"]
     restart: "no"

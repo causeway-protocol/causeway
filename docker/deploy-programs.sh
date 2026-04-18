@@ -13,6 +13,17 @@ RPC_URL="${SOLANA_RPC_URL:-http://solana-validator:8899}"
 KEYPAIR_DIR="/var/causeway/keypairs"
 mkdir -p "${KEYPAIR_DIR}"
 
+# Check that host built the BPF artefacts. The host build is the
+# standard anchor workflow on Apple Silicon — see `make build-programs`.
+for f in /artefacts/causeway.so /artefacts/tenant_demo.so \
+         /artefacts/causeway-keypair.json /artefacts/tenant_demo-keypair.json; do
+    if [ ! -f "${f}" ]; then
+        echo "ERROR: missing artefact ${f}" >&2
+        echo "Run \`make build-programs\` on the host before \`make docker-up\`." >&2
+        exit 1
+    fi
+done
+
 echo "Waiting for validator at ${RPC_URL} to accept getHealth..."
 i=0
 while true; do
