@@ -56,3 +56,35 @@ choice for the demo cycle to keep the test matrix tractable.
   [mempool.space testnet4 faucet], [getblock testnet4 faucet].
 * **Solana:** local `solana-test-validator` inside the compose stack.
   All program deploys are reset on every `docker-up`.
+
+## End-to-end demo
+
+The `causeway-demo` CLI drives the running stack from your shell.
+With the compose stack up:
+
+```sh
+# 1. Verify the local validator deployed the programs.
+cargo run --bin causeway-demo -- init-protocol
+
+# 2. Run the 5-of-7 FROST DKG ceremony locally.
+cargo run --bin causeway-demo -- dkg
+
+# 3. Initialise epoch-1 vault using the DKG verifying key.
+cargo run --bin causeway-demo -- init-vault --epoch 1
+
+# 4. Print the testnet4 P2TR address derived for path "alice".
+cargo run --bin causeway-demo -- derive-address --path alice
+# => tb1p…
+
+# 5. Send some testnet4 BTC to that address from your wallet,
+#    then poll for the UTXO to confirm.
+cargo run --bin causeway-demo -- fund-status --path alice
+
+# 6. Sign + broadcast a send. (Requires the coordinator stack
+#    to be up; the CLI plans the transfer and hands off to the
+#    coordinator's complete_signing flow.)
+cargo run --bin causeway-demo -- send <DESTINATION> --amount-sats 50000
+
+# 7. Watch SigningRequest lifecycle events from the program.
+cargo run --bin causeway-demo -- watch
+```
