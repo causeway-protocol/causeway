@@ -92,7 +92,14 @@ async fn main() -> Result<()> {
             commands::init_protocol::run(&rpc).await?;
         }
         Cmd::Dkg => {
-            tracing::warn!("dkg: handler lands in commit #160");
+            let output = std::path::PathBuf::from("./dkg-output");
+            let result = commands::dkg::run("Btc", 1, &output)?;
+            println!("DKG complete:");
+            println!("  participants: {}", result.n_op);
+            println!("  verifying_key: {}", result.verifying_key_hex);
+            println!("  transcript_hash: {}", result.transcript_hash);
+            println!("  commitments_hash: {}", result.commitments_hash);
+            println!("  transcript path: {}", result.transcript_path);
         }
         Cmd::InitVault { epoch } => {
             tracing::warn!(?epoch, "init-vault: handler lands in commit #161");
