@@ -88,7 +88,8 @@ async fn main() -> Result<()> {
 
     match cli.command {
         Cmd::InitProtocol => {
-            tracing::warn!("init-protocol: handler lands in commit #159");
+            let rpc = solana_rpc::SolanaRpc::new(&cfg.solana_rpc_url);
+            commands::init_protocol::run(&rpc).await?;
         }
         Cmd::Dkg => {
             tracing::warn!("dkg: handler lands in commit #160");
