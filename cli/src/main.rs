@@ -126,7 +126,10 @@ async fn main() -> Result<()> {
             }
         }
         Cmd::Send { to, amount_sats, path } => {
-            tracing::warn!(?to, ?amount_sats, ?path, "send: handler lands in commit #164");
+            let from = commands::derive_address::run(&path)?;
+            let client = bitcoind::BitcoindClient::new(&cfg.bitcoind_rpc_url);
+            let plan = commands::send::plan(&client, &from, &to, amount_sats).await?;
+            commands::send::render_plan(&plan);
         }
         Cmd::Watch => {
             tracing::warn!("watch: handler lands in commit #165");
