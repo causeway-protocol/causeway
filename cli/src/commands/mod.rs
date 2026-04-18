@@ -2,3 +2,4 @@
 //! logic; `main.rs` matches on `Cmd` and dispatches.
 
 pub mod derive_address;
+pub mod fund_status;

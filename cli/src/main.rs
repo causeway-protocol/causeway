@@ -101,7 +101,21 @@ async fn main() -> Result<()> {
             println!("{address}");
         }
         Cmd::FundStatus { path } => {
-            tracing::warn!(?path, "fund-status: handler lands in commit #163");
+            let address = commands::derive_address::run(&path)?;
+            println!("Funding address: {address}");
+            let client = bitcoind::BitcoindClient::new(&cfg.bitcoind_rpc_url);
+            let utxos = commands::fund_status::watch_until_funded(
+                &client,
+                &address,
+                commands::fund_status::POLL_INTERVAL,
+            )
+            .await?;
+            for u in &utxos {
+                println!(
+                    "  {}:{}  {} sats  height={}",
+                    u.txid, u.vout, u.value_sats, u.height
+                );
+            }
         }
         Cmd::Send { to, amount_sats, path } => {
             tracing::warn!(?to, ?amount_sats, ?path, "send: handler lands in commit #164");
