@@ -132,7 +132,8 @@ async fn main() -> Result<()> {
             commands::send::render_plan(&plan);
         }
         Cmd::Watch => {
-            tracing::warn!("watch: handler lands in commit #165");
+            let rpc = solana_rpc::SolanaRpc::new(&cfg.solana_rpc_url);
+            commands::watch::run(&rpc).await?;
         }
     }
 

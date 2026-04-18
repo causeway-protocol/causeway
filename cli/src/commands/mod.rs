@@ -6,3 +6,4 @@ pub mod dkg;
 pub mod fund_status;
 pub mod init_protocol;
 pub mod send;
+pub mod watch;
