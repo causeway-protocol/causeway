@@ -23,6 +23,7 @@ check:
 	cd operator && cargo check --all-targets
 	cd coordinator && cargo check --all-targets
 	cd sdks/causeway-derive-rs && cargo check --all-targets
+	cd cli && cargo check --all-targets
 
 test:
 	cargo test --workspace
@@ -30,6 +31,7 @@ test:
 	cd operator && cargo test
 	cd coordinator && cargo test
 	cd sdks/causeway-derive-rs && cargo test
+	cd cli && cargo test --bin causeway-demo
 
 build:
 	anchor build

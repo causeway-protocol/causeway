@@ -1,0 +1,111 @@
+//! `causeway-demo` — single-binary driver for the local Causeway stack.
+//!
+//! Subcommands shape the demo flow:
+//!
+//! ```text
+//! causeway-demo init-protocol      # one-shot: stamp ProtocolConfig PDA
+//! causeway-demo dkg                # run the 5-of-7 FROST DKG
+//! causeway-demo init-vault --epoch 1
+//! causeway-demo derive-address     # print the tb1p… address for `(vault, tenant, alice)`
+//! causeway-demo fund-status        # poll bitcoind for the address's UTXOs
+//! causeway-demo send <to> --amount-sats 50000
+//! causeway-demo watch              # tail SigningRequest events
+//! ```
+//!
+//! Live RPC wiring lives behind the `Config` struct populated from
+//! environment variables (see `.env.example`).
+
+use anyhow::Result;
+use clap::{Parser, Subcommand};
+use tracing_subscriber::{fmt, EnvFilter};
+
+mod config;
+
+#[derive(Parser, Debug)]
+#[command(name = "causeway-demo", version, about = "Causeway end-to-end demo driver")]
+struct Cli {
+    #[command(subcommand)]
+    command: Cmd,
+}
+
+#[derive(Subcommand, Debug)]
+enum Cmd {
+    /// One-shot: create the ProtocolConfig PDA and stamp the three
+    /// authority pubkeys. Run once after `docker-compose up`.
+    InitProtocol,
+    /// Drive the 5-of-7 FROST DKG ceremony across the running operator
+    /// containers. Writes share files into each operator's volume.
+    Dkg,
+    /// Initialise a vault for `--epoch`. Defaults to epoch 1.
+    InitVault {
+        #[arg(long, default_value_t = 1)]
+        epoch: u32,
+    },
+    /// Print the derived `tb1p…` address for the demo path.
+    DeriveAddress {
+        #[arg(long, default_value = "alice")]
+        path: String,
+    },
+    /// Poll bitcoind for UTXOs at the derived address. Blocks until
+    /// at least one confirmed UTXO is observed.
+    FundStatus {
+        #[arg(long, default_value = "alice")]
+        path: String,
+    },
+    /// Initiate a BTC send from the derived address to `<to>`.
+    Send {
+        to: String,
+        #[arg(long, default_value_t = 50_000)]
+        amount_sats: u64,
+        #[arg(long, default_value = "alice")]
+        path: String,
+    },
+    /// Tail SigningRequest lifecycle events from the Causeway program.
+    Watch,
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
+        .with_target(false)
+        .compact()
+        .init();
+
+    let cli = Cli::parse();
+    let cfg = config::Config::from_env()?;
+    tracing::info!(version = env!("CARGO_PKG_VERSION"), "causeway-demo");
+    tracing::info!(
+        solana = %cfg.solana_rpc_url,
+        bitcoind = %cfg.bitcoind_rpc_url,
+        "configuration loaded"
+    );
+
+    match cli.command {
+        Cmd::InitProtocol => {
+            tracing::warn!("init-protocol: handler lands in commit #159");
+        }
+        Cmd::Dkg => {
+            tracing::warn!("dkg: handler lands in commit #160");
+        }
+        Cmd::InitVault { epoch } => {
+            tracing::warn!(?epoch, "init-vault: handler lands in commit #161");
+        }
+        Cmd::DeriveAddress { path } => {
+            tracing::warn!(?path, "derive-address: handler lands in commit #162");
+        }
+        Cmd::FundStatus { path } => {
+            tracing::warn!(?path, "fund-status: handler lands in commit #163");
+        }
+        Cmd::Send { to, amount_sats, path } => {
+            tracing::warn!(?to, ?amount_sats, ?path, "send: handler lands in commit #164");
+        }
+        Cmd::Watch => {
+            tracing::warn!("watch: handler lands in commit #165");
+        }
+    }
+
+    Ok(())
+}

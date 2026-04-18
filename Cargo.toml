@@ -9,6 +9,7 @@ exclude = [
     "operator",
     "coordinator",
     "sdks/causeway-derive-rs",
+    "cli",
 ]
 
 [workspace.package]
