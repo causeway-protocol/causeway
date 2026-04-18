@@ -1,0 +1,4 @@
+//! CLI subcommand handlers. Each module owns one subcommand's runtime
+//! logic; `main.rs` matches on `Cmd` and dispatches.
+
+pub mod derive_address;

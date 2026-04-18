@@ -20,6 +20,7 @@ use clap::{Parser, Subcommand};
 use tracing_subscriber::{fmt, EnvFilter};
 
 mod bitcoind;
+mod commands;
 mod config;
 mod solana_rpc;
 
@@ -96,7 +97,8 @@ async fn main() -> Result<()> {
             tracing::warn!(?epoch, "init-vault: handler lands in commit #161");
         }
         Cmd::DeriveAddress { path } => {
-            tracing::warn!(?path, "derive-address: handler lands in commit #162");
+            let address = commands::derive_address::run(&path)?;
+            println!("{address}");
         }
         Cmd::FundStatus { path } => {
             tracing::warn!(?path, "fund-status: handler lands in commit #163");

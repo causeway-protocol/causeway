@@ -58,11 +58,20 @@ impl Config {
 mod tests {
     use super::*;
 
+    // Both tests below mutate the global process env, so they MUST
+    // serialise. Cargo runs tests in parallel by default; the lock
+    // keeps them from corrupting each other.
+    fn env_lock() -> std::sync::MutexGuard<'static, ()> {
+        use std::sync::{Mutex, OnceLock};
+        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+        LOCK.get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
     #[test]
     fn defaults_resolve_to_localhost_compose_ports() {
-        // Tests that don't pre-set env vars get the localhost defaults.
-        // We unset the relevant env vars first to make the test
-        // robust under any developer's shell.
+        let _lock = env_lock();
         for k in [
             "CAUSEWAY_SOLANA_RPC_URL",
             "CAUSEWAY_SOLANA_WS_URL",
@@ -81,6 +90,7 @@ mod tests {
 
     #[test]
     fn rejects_wrong_endpoint_count() {
+        let _lock = env_lock();
         std::env::set_var(
             "CAUSEWAY_OPERATOR_ENDPOINTS",
             "localhost:50051,localhost:50052",
