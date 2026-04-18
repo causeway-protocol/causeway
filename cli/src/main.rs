@@ -19,6 +19,7 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 use tracing_subscriber::{fmt, EnvFilter};
 
+mod bitcoind;
 mod config;
 
 #[derive(Parser, Debug)]
