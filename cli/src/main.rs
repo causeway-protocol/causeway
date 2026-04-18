@@ -102,7 +102,8 @@ async fn main() -> Result<()> {
             println!("  transcript path: {}", result.transcript_path);
         }
         Cmd::InitVault { epoch } => {
-            tracing::warn!(?epoch, "init-vault: handler lands in commit #161");
+            let rpc = solana_rpc::SolanaRpc::new(&cfg.solana_rpc_url);
+            commands::init_vault::run(&rpc, epoch).await?;
         }
         Cmd::DeriveAddress { path } => {
             let address = commands::derive_address::run(&path)?;
