@@ -24,6 +24,7 @@ mod commands;
 mod config;
 mod solana_rpc;
 mod solana_tx;
+mod ui;
 
 #[derive(Parser, Debug)]
 #[command(name = "causeway-demo", version, about = "Causeway end-to-end demo driver")]
@@ -197,7 +198,7 @@ enum Cmd {
 async fn main() -> Result<()> {
     fmt()
         .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn")),
         )
         .with_target(false)
         .compact()

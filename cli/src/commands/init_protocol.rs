@@ -34,7 +34,13 @@ pub async fn run(rpc: &SolanaRpc, payer_path: &PathBuf, rpc_url: &str) -> Result
     }
 
     let payer = load_keypair_from_file(payer_path)?;
-    tracing::info!(payer = %payer.pubkey(), "loaded payer");
+
+    use crate::ui;
+    ui::banner("Initialize Causeway Protocol");
+    ui::step("program id:", &ui::dim(super::init_protocol::CAUSEWAY_PROGRAM_ID_BS58));
+    ui::step("protocol_config PDA:", &ui::cyan(&pda.to_string()));
+    ui::step("payer:", &payer.pubkey().to_string());
+    println!();
 
     // Use the payer as all three authorities for the demo.
     let auth = payer.pubkey().to_bytes();
@@ -44,10 +50,13 @@ pub async fn run(rpc: &SolanaRpc, payer_path: &PathBuf, rpc_url: &str) -> Result
         emergency_pause_authority: auth,
     };
     let ix = build_initialize_protocol_config_ix(&program_id, &payer.pubkey(), &args);
+    println!("  {} submitting initialize_protocol_config...", ui::dim("→"));
     let sig = submit_tx(&blocking_rpc, &payer, &[ix], &[])?;
-    println!("ProtocolConfig PDA initialized: {pda}");
-    println!("  signature: {sig}");
-
+    let sig_str = sig.to_string();
+    ui::ok(&format!("{} {}", ui::bold("ProtocolConfig PDA created"), ui::dim("(on Solana)")));
+    ui::step("signature:", &ui::green(&sig_str));
+    ui::step("explorer:", &ui::dim(&ui::solana_tx_link(&sig_str, rpc_url)));
+    println!();
     let _ = bump;
     Ok(())
 }

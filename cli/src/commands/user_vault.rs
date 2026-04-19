@@ -90,13 +90,29 @@ pub fn derive_user_address(
 }
 
 pub fn open_vault(bootstrap_dir: &Path, user_keypair_path: &Path, network: &str) -> Result<()> {
+    use crate::ui;
     let user = load_keypair_from_file(user_keypair_path)?;
-    let (address, x_only, q) =
-        derive_user_address(bootstrap_dir, &user.pubkey(), network)?;
-    println!("user pubkey:        {}", user.pubkey());
-    println!("vault BTC address:  {} ({})", address, network);
-    println!("  x-only output key:        {}", hex::encode(x_only));
-    println!("  tweaked compressed pubkey: {}", hex::encode(q));
+    let (address, x_only, q) = derive_user_address(bootstrap_dir, &user.pubkey(), network)?;
+
+    let explorer_addr = match network {
+        "testnet4" => format!("https://mempool.space/testnet4/address/{}", address),
+        "testnet" => format!("https://mempool.space/testnet/address/{}", address),
+        "mainnet" => format!("https://mempool.space/address/{}", address),
+        _ => String::new(),
+    };
+
+    ui::banner("Open Vault");
+    ui::step("user (Solana pk):", &ui::cyan(&user.pubkey().to_string()));
+    ui::step("network:", network);
+    ui::step("vault address:", &ui::bold(&ui::green(&address)));
+    println!();
+    ui::step("x-only output key:", &hex::encode(x_only));
+    ui::step("tweaked compressed:", &hex::encode(q));
+    if !explorer_addr.is_empty() {
+        println!();
+        ui::step("explorer:", &ui::dim(&explorer_addr));
+    }
+    println!();
     Ok(())
 }
 
@@ -118,6 +134,8 @@ pub async fn initiate_send(
     network_str: &str,
     target_user_pubkey: Option<Pubkey>,
 ) -> Result<()> {
+    use crate::ui;
+
     let user = load_keypair_from_file(user_keypair_path)?;
     let fee_payer = load_keypair_from_file(fee_payer_keypair_path)?;
 
@@ -127,12 +145,19 @@ pub async fn initiate_send(
     let path_pubkey = target_user_pubkey.unwrap_or_else(|| user.pubkey());
     let (vault_address, _x_only, _q) =
         derive_user_address(bootstrap_dir, &path_pubkey, network_str)?;
+
+    ui::banner("Initiate BTC Send");
     if path_pubkey != user.pubkey() {
-        println!("⚠ ATTACK SCENARIO: signer {} attempting to spend from {} 's vault", user.pubkey(), path_pubkey);
+        ui::warn(&format!(
+            "{} signing for {}'s vault — Solana program WILL reject (negative-test)",
+            ui::yellow(&user.pubkey().to_string()),
+            ui::yellow(&path_pubkey.to_string()),
+        ));
+        println!();
     }
-    println!("user (signer):      {}", user.pubkey());
-    println!("path pubkey:        {}", path_pubkey);
-    println!("vault BTC address:  {}", vault_address);
+    ui::step("user (signer):", &ui::cyan(&user.pubkey().to_string()));
+    ui::step("path pubkey:", &ui::cyan(&path_pubkey.to_string()));
+    ui::step("vault address:", &ui::bold(&vault_address));
 
     let bitcoin_net = parse_network(network_str)?;
     let source_addr = Address::from_str(&vault_address)
@@ -155,10 +180,19 @@ pub async fn initiate_send(
                 explicit_utxo.1
             )
         })?;
-    println!(
-        "utxo:               {}:{}  value={} sats  conf={}",
-        utxo.txid, utxo.vout, utxo.value_sats, utxo.height
+    ui::step(
+        "utxo:",
+        &format!(
+            "{}:{}  value={} sats  conf={}",
+            ui::dim(&utxo.txid),
+            utxo.vout,
+            utxo.value_sats,
+            utxo.height
+        ),
     );
+    ui::step("destination:", destination);
+    ui::step("amount:", &format!("{} sats", amount_sats));
+    ui::step("fee:", &format!("{} sats", fee_sats));
     if utxo.value_sats < amount_sats + fee_sats {
         anyhow::bail!(
             "utxo value {} < amount {} + fee {}",
@@ -205,7 +239,8 @@ pub async fn initiate_send(
         .taproot_key_spend_signature_hash(0, &Prevouts::All(&prevouts), TapSighashType::Default)
         .context("compute sighash")?
         .to_byte_array();
-    println!("BIP-341 sighash:    {}", hex::encode(sighash));
+    println!();
+    ui::step("BIP-341 sighash:", &hex::encode(sighash));
 
     // Persist the unsigned tx + sighash to bootstrap_dir for the
     // matching `complete-and-broadcast` step. Keyed on request_id.
@@ -234,8 +269,8 @@ pub async fn initiate_send(
         utxo_value_sats: utxo.value_sats,
     };
     std::fs::write(&pending_path, serde_json::to_string_pretty(&pending)?)?;
-    println!("request_id:         {}", hex::encode(request_id));
-    println!("pending tx saved:   {}", pending_path.display());
+    ui::step("request_id:", &hex::encode(request_id));
+    ui::step("pending tx saved:", &ui::dim(&pending_path.display().to_string()));
 
     // Compose the on-chain instruction.
     let path_pubkey_bytes: [u8; 32] = path_pubkey.to_bytes();
@@ -259,10 +294,28 @@ pub async fn initiate_send(
     };
     let ix = build_initiate_btc_send_ix(&causeway_id, &tenant_id, &user.pubkey(), &vault_pda, &args);
 
-    println!("submitting initiate_btc_send Solana tx...");
+    println!();
+    println!("  {} submitting initiate_btc_send to Solana...", ui::dim("→"));
     let sig = submit_tx(&blocking_rpc, &fee_payer, &[ix], &[&user])?;
-    println!("✓ initiate_btc_send accepted");
-    println!("  signature: {}", sig);
+    let sig_str = sig.to_string();
+    ui::ok(&format!("{} {}", ui::bold("initiate_btc_send accepted"), ui::dim("(on Solana)")));
+    ui::step("signature:", &ui::green(&sig_str));
+    ui::step(
+        "explorer:",
+        &ui::dim(&ui::solana_tx_link(&sig_str, rpc_url)),
+    );
+    println!();
+    println!(
+        "  {} run: {} {}",
+        ui::dim("next"),
+        ui::bold("causeway-demo complete-and-broadcast"),
+        ui::dim(&format!(
+            "--request-id {} --user-pubkey {}",
+            hex::encode(request_id),
+            user.pubkey()
+        )),
+    );
+    println!();
     Ok(())
 }
 

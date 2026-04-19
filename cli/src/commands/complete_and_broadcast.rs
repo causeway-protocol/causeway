@@ -40,14 +40,16 @@ pub async fn run(
     let pending_path = bootstrap_dir
         .join("pending")
         .join(format!("{}.json", request_id_hex));
+    use crate::ui;
     let raw = std::fs::read_to_string(&pending_path)
         .with_context(|| format!("read {}", pending_path.display()))?;
     let pending: PendingRequest = serde_json::from_str(&raw).context("parse pending JSON")?;
-    println!("loaded pending request:");
-    println!("  user:        {}", pending.user_pubkey);
-    println!("  vault addr:  {}", pending.vault_address);
-    println!("  destination: {}", pending.destination);
-    println!("  amount:      {} sats", pending.amount_sats);
+    ui::banner("Complete & Broadcast");
+    ui::step("user:", &ui::cyan(&pending.user_pubkey));
+    ui::step("vault address:", &ui::bold(&pending.vault_address));
+    ui::step("destination:", &pending.destination);
+    ui::step("amount:", &format!("{} sats", pending.amount_sats));
+    ui::step("request_id:", &ui::dim(request_id_hex));
 
     if pending.user_pubkey != user_pubkey_bs58 {
         return Err(anyhow!(
@@ -114,7 +116,8 @@ pub async fn run(
         asset: "Btc".into(),
         sighash_kind: 0,
     };
-    println!("driving FROST round via {}...", url);
+    println!();
+    println!("  {} driving 5-of-7 FROST signing round via {}", ui::dim("→"), url);
     let resp = client
         .run_signing_round(req)
         .await
@@ -131,13 +134,23 @@ pub async fn run(
     }
     let mut sig = [0u8; 64];
     sig.copy_from_slice(&resp.final_signature);
-    println!("aggregated FROST signature: {}", hex::encode(sig));
+    ui::ok(&format!(
+        "FROST 5-of-7 produced 64-byte BIP-340 sig {}",
+        ui::dim("(across 5 docker containers)")
+    ));
+    ui::step("signature:", &ui::green(&hex::encode(sig)));
+    if !resp.attestations.is_empty() {
+        ui::step(
+            "attestations:",
+            &format!("{} operator I4 sigs collected", resp.attestations.len()),
+        );
+    }
 
     // Verify against the per-user tweaked output key.
     let mut sighash_arr = [0u8; 32];
     sighash_arr.copy_from_slice(&sighash_bytes);
     verify_under_tweaked(bootstrap_dir, &user_bytes, &sig, &sighash_arr)?;
-    println!("✓ signature verifies under per-user tweaked output key");
+    ui::ok("signature verifies under per-user tweaked Taproot output key");
 
     // Stuff the witness and broadcast.
     let unsigned_bytes = hex::decode(&pending.unsigned_tx_hex).context("decode unsigned tx hex")?;
@@ -145,17 +158,18 @@ pub async fn run(
         btc_deserialize(&unsigned_bytes).context("deserialize unsigned tx")?;
     tx.input[0].witness = Witness::from_slice(&[&sig[..]]);
     let signed_hex = serialize_hex(&tx);
-    println!(
-        "signed tx ({} bytes): {}",
-        signed_hex.len() / 2,
-        signed_hex
-    );
+    ui::step("signed tx size:", &format!("{} bytes", signed_hex.len() / 2));
 
+    println!();
+    println!("  {} broadcasting via bitcoind...", ui::dim("→"));
     let txid = bitcoind
         .send_raw_transaction(&signed_hex)
         .await
         .context("broadcast")?;
-    println!("✓ broadcast: txid {}", txid);
+    ui::ok(&format!("{} {}", ui::bold("broadcast accepted"), ui::dim("(on testnet4)")));
+    ui::step("txid:", &ui::green(&txid));
+    ui::step("explorer:", &ui::dim(&ui::btc_tx_link(&txid, "testnet4")));
+    println!();
     Ok(())
 }
 

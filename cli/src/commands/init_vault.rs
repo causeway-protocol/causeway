@@ -98,9 +98,19 @@ pub async fn run(
     };
     let governance: Pubkey = payer.pubkey();
     let ix = build_initialize_vault_ix(&program_id, &governance, &payer.pubkey(), &args);
+
+    use crate::ui;
+    ui::banner("Initialize Vault (BTC, epoch 1)");
+    ui::step("vault PDA:", &ui::cyan(&vault_pda.to_string()));
+    ui::step("threshold pubkey:", &ui::dim(&roster.vault_pubkey_hex));
+    ui::step("operators:", "5-of-7");
+    println!();
+    println!("  {} submitting initialize_vault...", ui::dim("→"));
     let sig = submit_tx(&blocking_rpc, &payer, &[ix], &[])?;
-    println!("Vault PDA initialised at {vault_pda}");
-    println!("  threshold pubkey: {}", roster.vault_pubkey_hex);
-    println!("  signature: {sig}");
+    let sig_str = sig.to_string();
+    ui::ok(&format!("{} {}", ui::bold("Vault PDA created"), ui::dim("(on Solana)")));
+    ui::step("signature:", &ui::green(&sig_str));
+    ui::step("explorer:", &ui::dim(&ui::solana_tx_link(&sig_str, rpc_url)));
+    println!();
     Ok(())
 }
