@@ -1,76 +1,79 @@
-//! `causeway-demo init-protocol` — gate that the local Solana
-//! validator is reachable, then surface the deploy-time PDA address.
-//!
-//! The actual `initialize_protocol_config` transaction is submitted
-//! by the `programs-deploy` compose container at startup; this
-//! subcommand verifies the resulting `ProtocolConfig` PDA exists and
-//! prints its address. Useful as a smoke check after `docker-up`.
+//! `causeway-demo init-protocol` — submit `initialize_protocol_config`
+//! to the local validator. Idempotent: if the PDA already exists, we
+//! print its address and exit cleanly.
 
-use anyhow::{bail, Result};
+use std::path::PathBuf;
+
+use anyhow::{bail, Context, Result};
+use solana_client::rpc_client::RpcClient;
+use solana_sdk::commitment_config::CommitmentConfig;
+use solana_sdk::signer::Signer;
 
 use crate::solana_rpc::SolanaRpc;
+use crate::solana_tx::{
+    build_initialize_protocol_config_ix, causeway_program_id, find_protocol_config,
+    load_keypair_from_file, submit_tx, InitializeProtocolConfigArgs,
+};
 
-/// Causeway program ID (committed alongside the source).
 pub const CAUSEWAY_PROGRAM_ID_BS58: &str = "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi";
+pub const PROTOCOL_CONFIG_PDA_BS58: &str = "AjPJYZH4iwLcucnKi8oFP6KdkkLfTtMQa7nfJUNV3DzD";
 
-/// Singleton ProtocolConfig PDA address — pre-computed off-chain since
-/// the seed is fixed (`["causeway:protocol-config:v1"]`). For the
-/// demo we hard-code the bs58 address; a smarter version derives it
-/// at runtime via `find_program_address`.
-///
-/// To regenerate after a program ID change: run the unit test in
-/// `programs/causeway/tests/protocol_config.rs` which prints the PDA.
-pub const PROTOCOL_CONFIG_PDA_BS58: &str =
-    "AjPJYZH4iwLcucnKi8oFP6KdkkLfTtMQa7nfJUNV3DzD";
-
-pub async fn run(rpc: &SolanaRpc) -> Result<()> {
+pub async fn run(rpc: &SolanaRpc, payer_path: &PathBuf, rpc_url: &str) -> Result<()> {
     rpc.get_health().await?;
     tracing::info!("solana-validator health OK");
 
-    let slot = rpc.get_slot().await?;
-    tracing::info!(slot, "current slot");
+    let program_id = causeway_program_id()?;
+    let (pda, bump) = find_protocol_config(&program_id);
+    tracing::info!(pda = %pda, bump = bump, "ProtocolConfig PDA");
 
-    match rpc
-        .get_account_data_base64(PROTOCOL_CONFIG_PDA_BS58)
-        .await?
-    {
-        Some(b64) => {
-            tracing::info!(
-                pda = PROTOCOL_CONFIG_PDA_BS58,
-                bytes_len = b64.len(),
-                "ProtocolConfig PDA exists"
-            );
-            println!(
-                "ProtocolConfig PDA: {} (slot {}, {} base64 bytes)",
-                PROTOCOL_CONFIG_PDA_BS58,
-                slot,
-                b64.len()
-            );
-        }
-        None => {
-            bail!(
-                "ProtocolConfig PDA {} does not exist yet — \
-                 run the programs-deploy compose container first",
-                PROTOCOL_CONFIG_PDA_BS58
-            );
-        }
+    // Idempotency: if the PDA already exists, we're done.
+    let blocking_rpc = RpcClient::new_with_commitment(rpc_url.to_string(), CommitmentConfig::confirmed());
+    if blocking_rpc.get_account(&pda).is_ok() {
+        println!("ProtocolConfig PDA already exists at {pda}");
+        return Ok(());
     }
+
+    let payer = load_keypair_from_file(payer_path)?;
+    tracing::info!(payer = %payer.pubkey(), "loaded payer");
+
+    // Use the payer as all three authorities for the demo.
+    let auth = payer.pubkey().to_bytes();
+    let args = InitializeProtocolConfigArgs {
+        governance_authority: auth,
+        upgrade_authority: auth,
+        emergency_pause_authority: auth,
+    };
+    let ix = build_initialize_protocol_config_ix(&program_id, &payer.pubkey(), &args);
+    let sig = submit_tx(&blocking_rpc, &payer, &[ix], &[])?;
+    println!("ProtocolConfig PDA initialized: {pda}");
+    println!("  signature: {sig}");
+
+    let _ = bump;
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+pub fn default_payer_path() -> PathBuf {
+    PathBuf::from(
+        std::env::var("CAUSEWAY_PAYER_KEYPAIR")
+            .unwrap_or_else(|_| "./bootstrap/payer.json".into()),
+    )
+}
 
-    #[test]
-    fn program_id_constant_is_well_formed_bs58() {
-        // Use the existing decoder to round-trip — same approach as
-        // derive_address.rs's tenant ID handling. We don't import it
-        // here because it lives in another module; the assertion just
-        // confirms our constants are 32-byte bs58 strings.
-        assert!(CAUSEWAY_PROGRAM_ID_BS58.len() >= 43);
-        assert!(CAUSEWAY_PROGRAM_ID_BS58.len() <= 44);
-        assert!(PROTOCOL_CONFIG_PDA_BS58.len() >= 43);
-        assert!(PROTOCOL_CONFIG_PDA_BS58.len() <= 44);
+#[allow(dead_code)]
+pub async fn ensure_payer_funded(rpc_url: &str, payer_path: &PathBuf) -> Result<()> {
+    let blocking_rpc = RpcClient::new_with_commitment(
+        rpc_url.to_string(),
+        CommitmentConfig::confirmed(),
+    );
+    let payer = load_keypair_from_file(payer_path)
+        .with_context(|| format!("load payer keypair from {}", payer_path.display()))?;
+    let balance = blocking_rpc.get_balance(&payer.pubkey()).context("get balance")?;
+    if balance < 1_000_000_000 {
+        bail!(
+            "payer {} has {} lamports; airdrop more before submitting",
+            payer.pubkey(),
+            balance
+        );
     }
+    Ok(())
 }

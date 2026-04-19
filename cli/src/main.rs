@@ -23,6 +23,7 @@ mod bitcoind;
 mod commands;
 mod config;
 mod solana_rpc;
+mod solana_tx;
 
 #[derive(Parser, Debug)]
 #[command(name = "causeway-demo", version, about = "Causeway end-to-end demo driver")]
@@ -35,7 +36,10 @@ struct Cli {
 enum Cmd {
     /// One-shot: create the ProtocolConfig PDA and stamp the three
     /// authority pubkeys. Run once after `docker-compose up`.
-    InitProtocol,
+    InitProtocol {
+        #[arg(long, default_value = "./bootstrap/payer.json")]
+        payer: std::path::PathBuf,
+    },
     /// Drive the 5-of-7 FROST DKG ceremony across the running operator
     /// containers. Writes share files into each operator's volume.
     Dkg,
@@ -43,6 +47,10 @@ enum Cmd {
     InitVault {
         #[arg(long, default_value_t = 1)]
         epoch: u32,
+        #[arg(long, default_value = "./bootstrap/payer.json")]
+        payer: std::path::PathBuf,
+        #[arg(long, default_value = "./bootstrap")]
+        bootstrap_dir: std::path::PathBuf,
     },
     /// Print the derived `tb1p…` address for the demo path.
     DeriveAddress {
@@ -143,9 +151,9 @@ async fn main() -> Result<()> {
     );
 
     match cli.command {
-        Cmd::InitProtocol => {
+        Cmd::InitProtocol { payer } => {
             let rpc = solana_rpc::SolanaRpc::new(&cfg.solana_rpc_url);
-            commands::init_protocol::run(&rpc).await?;
+            commands::init_protocol::run(&rpc, &payer, &cfg.solana_rpc_url).await?;
         }
         Cmd::Dkg => {
             let output = std::path::PathBuf::from("./dkg-output");
@@ -157,9 +165,10 @@ async fn main() -> Result<()> {
             println!("  commitments_hash: {}", result.commitments_hash);
             println!("  transcript path: {}", result.transcript_path);
         }
-        Cmd::InitVault { epoch } => {
+        Cmd::InitVault { epoch, payer, bootstrap_dir } => {
             let rpc = solana_rpc::SolanaRpc::new(&cfg.solana_rpc_url);
-            commands::init_vault::run(&rpc, epoch).await?;
+            commands::init_vault::run(&rpc, &cfg.solana_rpc_url, &payer, &bootstrap_dir, epoch)
+                .await?;
         }
         Cmd::DeriveAddress { path } => {
             let address = commands::derive_address::run(&path)?;

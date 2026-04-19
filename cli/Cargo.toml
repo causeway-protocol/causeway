@@ -32,6 +32,10 @@ prost = "0.13"
 rand = "0.8"
 ed25519-dalek = { version = "2", features = ["rand_core"] }
 bitcoin = { version = "0.32", default-features = false, features = ["std", "rand"] }
+solana-sdk = "2.0"
+solana-client = "2.0"
+borsh = { version = "1", features = ["derive"] }
+bs58 = "0.5"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util"] }

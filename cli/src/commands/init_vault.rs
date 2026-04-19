@@ -1,21 +1,21 @@
-//! `causeway-demo init-vault --epoch N` — initialise a Vault account
-//! on the local validator.
-//!
-//! Reads the most recent DKG transcript from `./dkg-output/` to pull
-//! the verifying key and operator set, then submits the
-//! `initialize_vault` instruction. Submission requires the program
-//! IDs to be deployed on the validator (the `programs-deploy` compose
-//! step does this).
-//!
-//! For Day 11 we land the planning + transcript-loading logic; the
-//! actual transaction submission needs a Solana keypair signer that's
-//! beyond what the minimal RPC shim supports today. The Day 12 e2e
-//! harness drives the full submission via the coordinator.
+//! `causeway-demo init-vault --epoch N` — submit `initialize_vault` to
+//! the local validator with the threshold pubkey + operator set from
+//! the bootstrap dir.
+
+use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
+use solana_client::rpc_client::RpcClient;
+use solana_sdk::commitment_config::CommitmentConfig;
+use solana_sdk::pubkey::Pubkey;
+use solana_sdk::signer::Signer;
 
 use crate::solana_rpc::SolanaRpc;
+use crate::solana_tx::{
+    build_initialize_vault_ix, causeway_program_id, decode_33_hex, find_vault,
+    load_keypair_from_file, submit_tx, DerivationMode, InitializeVaultArgs,
+};
 
 #[derive(Debug, Deserialize)]
 pub struct DkgTranscriptDigest {
@@ -26,83 +26,81 @@ pub struct DkgTranscriptDigest {
     pub verifying_key_hex: String,
 }
 
-pub fn load_transcript_digest(path: &std::path::Path) -> Result<DkgTranscriptDigest> {
-    let raw = std::fs::read_to_string(path)
-        .with_context(|| format!("read DKG transcript at {}", path.display()))?;
-    let digest: DkgTranscriptDigest =
-        serde_json::from_str(&raw).context("parse DKG transcript JSON")?;
-    Ok(digest)
+#[derive(Debug, Deserialize)]
+struct RosterEntryFile {
+    pub identity_pubkey_hex: String,
 }
 
-pub async fn run(rpc: &SolanaRpc, epoch: u32) -> Result<()> {
-    let path = std::path::PathBuf::from("./dkg-output/dkg-transcript.json");
-    if !path.exists() {
+#[derive(Debug, Deserialize)]
+struct RosterFile {
+    pub vault_pubkey_hex: String,
+    pub k_sig: u8,
+    pub n_op: u8,
+    pub operators: Vec<RosterEntryFile>,
+}
+
+pub async fn run(
+    rpc: &SolanaRpc,
+    rpc_url: &str,
+    payer_path: &PathBuf,
+    bootstrap_dir: &PathBuf,
+    epoch: u32,
+) -> Result<()> {
+    rpc.get_health().await?;
+
+    let roster_path = bootstrap_dir.join("roster.json");
+    let raw = std::fs::read_to_string(&roster_path)
+        .with_context(|| format!("read {}", roster_path.display()))?;
+    let roster: RosterFile = serde_json::from_str(&raw).context("parse roster.json")?;
+    if roster.k_sig != 5 || roster.n_op != 7 {
         anyhow::bail!(
-            "DKG transcript not found at {}; run `causeway-demo dkg` first",
-            path.display()
-        );
-    }
-    let digest = load_transcript_digest(&path)?;
-    if digest.epoch != epoch {
-        tracing::warn!(
-            transcript_epoch = digest.epoch,
-            requested_epoch = epoch,
-            "DKG transcript epoch differs from requested epoch"
-        );
-    }
-    if digest.k_sig != 5 || digest.n_op != 7 {
-        anyhow::bail!(
-            "DKG transcript has wrong threshold ({}-of-{}) — M1 freeze is 5-of-7",
-            digest.k_sig,
-            digest.n_op
+            "roster has unexpected threshold {}-of-{}; M1 freeze is 5-of-7",
+            roster.k_sig,
+            roster.n_op
         );
     }
 
-    let slot = rpc.get_slot().await?;
+    let threshold_pubkey = decode_33_hex(&roster.vault_pubkey_hex)?;
+    if roster.operators.len() != 7 {
+        anyhow::bail!("roster has {} operators, expected 7", roster.operators.len());
+    }
+    let mut operator_set = [[0u8; 32]; 7];
+    for (i, entry) in roster.operators.iter().enumerate() {
+        let bytes = hex::decode(&entry.identity_pubkey_hex).context("decode identity")?;
+        if bytes.len() != 32 {
+            anyhow::bail!(
+                "operator {i} identity pubkey is {} bytes (need 32)",
+                bytes.len()
+            );
+        }
+        operator_set[i].copy_from_slice(&bytes);
+    }
 
-    println!("Vault initialisation plan:");
-    println!("  asset:           {}", digest.asset);
-    println!("  epoch:           {}", epoch);
-    println!("  threshold:       {}-of-{}", digest.k_sig, digest.n_op);
-    println!("  verifying_key:   {}", digest.verifying_key_hex);
-    println!("  current slot:    {}", slot);
-    println!();
-    println!(
-        "Submission needs a governance authority signer. The Day 12 e2e \
-         harness drives this end-to-end via the deployed program."
-    );
+    let payer = load_keypair_from_file(payer_path)?;
+    let program_id = causeway_program_id()?;
+    let (vault_pda, _) = find_vault(&program_id, /* AssetId::Btc */ 0, epoch);
+
+    let blocking_rpc =
+        RpcClient::new_with_commitment(rpc_url.to_string(), CommitmentConfig::confirmed());
+    if blocking_rpc.get_account(&vault_pda).is_ok() {
+        println!("Vault PDA already initialised at {vault_pda}");
+        return Ok(());
+    }
+
+    let args = InitializeVaultArgs {
+        asset: 0, // AssetId::Btc
+        epoch,
+        threshold_pubkey,
+        operator_set,
+        k_sig: 5,
+        n_op: 7,
+        derivation_mode: DerivationMode::SingleAddress,
+    };
+    let governance: Pubkey = payer.pubkey();
+    let ix = build_initialize_vault_ix(&program_id, &governance, &payer.pubkey(), &args);
+    let sig = submit_tx(&blocking_rpc, &payer, &[ix], &[])?;
+    println!("Vault PDA initialised at {vault_pda}");
+    println!("  threshold pubkey: {}", roster.vault_pubkey_hex);
+    println!("  signature: {sig}");
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn load_transcript_digest_parses_dkg_output() {
-        // Run the DKG into a temp dir, then verify load_transcript_digest
-        // reads it back.
-        let dir = std::env::temp_dir().join(format!(
-            "causeway-init-vault-test-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let _ = crate::commands::dkg::run("Btc", 1, &dir).expect("dkg");
-        let digest =
-            load_transcript_digest(&dir.join("dkg-transcript.json")).expect("load");
-        assert_eq!(digest.k_sig, 5);
-        assert_eq!(digest.n_op, 7);
-        assert_eq!(digest.epoch, 1);
-        assert_eq!(digest.asset, "Btc");
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn load_transcript_digest_rejects_missing_file() {
-        let err =
-            load_transcript_digest(std::path::Path::new("/nonexistent/dkg.json")).unwrap_err();
-        assert!(err.to_string().contains("read DKG transcript"));
-    }
 }
