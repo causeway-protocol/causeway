@@ -13,6 +13,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use causeway_frost_btc::causeway_tweak as cw_tweak;
 use causeway_frost_btc::frost;
 use causeway_frost_btc::sign;
 use tokio::sync::Mutex;
@@ -163,7 +164,32 @@ impl OperatorSigning for OperatorService {
                         .signing
                         .as_ref()
                         .ok_or_else(|| Status::failed_precondition("operator share not loaded"))?;
-                    let r1 = sign::run_round1(&signing.key_package);
+
+                    // Apply the Causeway tenant tweak to our KeyPackage
+                    // before round-1. The tweak is derived from
+                    // `(asset_byte, tenant_program_id, path_canonical)`
+                    // — must match what the coordinator used when
+                    // computing the tweaked output key for the
+                    // address. Without this the aggregated signature
+                    // would verify under the path-less vault key, not
+                    // the per-user output key.
+                    if req.tenant_program_id.len() != 32 {
+                        return Err(Status::invalid_argument(
+                            "tenant_program_id must be 32 bytes",
+                        ));
+                    }
+                    let mut tenant = [0u8; 32];
+                    tenant.copy_from_slice(&req.tenant_program_id);
+                    let asset_byte = asset_to_byte(&req.asset);
+                    let t_c = cw_tweak::compute_causeway_tweak(
+                        asset_byte,
+                        &tenant,
+                        &req.derivation_path_canonical,
+                    );
+                    let tweaked_kp = cw_tweak::apply_to_key_package(&signing.key_package, &t_c)
+                        .map_err(|e| Status::internal(format!("tweak key package: {e}")))?;
+
+                    let r1 = sign::run_round1(&tweaked_kp);
                     let commitment_bytes = r1
                         .commitment
                         .serialize()
@@ -179,6 +205,7 @@ impl OperatorSigning for OperatorService {
                             RoundNonces {
                                 nonces: r1.nonces,
                                 commitment: r1.commitment,
+                                tweaked_key_package: tweaked_kp,
                             },
                         );
                     Some(Round1Commitment {
@@ -297,12 +324,14 @@ impl OperatorSigning for OperatorService {
             &round_row.sighash_to_sign,
         );
         // Use the BIP-341 TapTweak path so the aggregated signature
-        // verifies under the Taproot output key (key-spend; merkle_root
-        // is None for the demo's no-script-tree vault).
+        // verifies under the Taproot output key. We sign with the
+        // *Causeway-tweaked* KeyPackage we stashed in BeginSigningRound
+        // (so the share corresponds to the per-(tenant, path) verifying
+        // key); merkle_root=None for the demo's no-script-tree vault.
         let my_share = sign::run_round2_with_taptweak(
             &signing_package,
             &my_nonces.nonces,
-            &signing.key_package,
+            &my_nonces.tweaked_key_package,
             None,
         )
         .map_err(|e| Status::internal(format!("round2 sign: {e:?}")))?;
@@ -440,4 +469,13 @@ fn bitmask_to_bools(byte: u8) -> [bool; 7] {
         out[i] = (byte & (1 << i)) != 0;
     }
     out
+}
+
+fn asset_to_byte(asset: &str) -> u8 {
+    match asset {
+        "Btc" => 0,
+        "Eth" => 1,
+        "ZecT" => 2,
+        _ => 0, // default to Btc; mismatch will fail the signature verify downstream
+    }
 }

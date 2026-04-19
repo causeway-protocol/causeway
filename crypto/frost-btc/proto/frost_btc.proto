@@ -25,6 +25,11 @@ message BeginSigningRoundRequest {
   bytes derivation_path_canonical = 6; // ≤ 133 bytes
   string asset = 7;                // "Btc" | "Eth" | "ZecT"
   uint32 sighash_kind = 8;         // matches the on-chain enum discriminant
+  // Tenant program id (32 bytes). Operators derive the per-(tenant, path)
+  // causeway tweak from this + asset_byte + derivation_path_canonical
+  // before running round-2; without this the signature would aggregate
+  // under the path-less vault key, not the per-user output key.
+  bytes tenant_program_id = 9;
 }
 
 message Round1Commitment {

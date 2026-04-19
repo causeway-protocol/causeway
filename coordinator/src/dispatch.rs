@@ -97,6 +97,7 @@ pub fn build_begin_request(payload: &DispatchPayload<'_>) -> proto::BeginSigning
         derivation_path_canonical: payload.derivation_path_canonical.to_vec(),
         asset: payload.asset.to_string(),
         sighash_kind: payload.sighash_kind as u32,
+        tenant_program_id: Vec::new(),
     }
 }
 

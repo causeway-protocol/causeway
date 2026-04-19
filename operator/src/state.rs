@@ -19,6 +19,10 @@ use tokio::sync::Mutex;
 pub struct RoundNonces {
     pub nonces: frost::round1::SigningNonces,
     pub commitment: frost::round1::SigningCommitments,
+    /// The Causeway-tweaked `KeyPackage` used for this round's
+    /// commitment + signing. We can't recompute it later because the
+    /// nonces are bound to the tweaked secret share.
+    pub tweaked_key_package: frost::keys::KeyPackage,
 }
 
 /// Mapping of `participant_index` (1..=7) to the operator's

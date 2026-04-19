@@ -55,8 +55,22 @@ pub enum AddressError {
 /// Build the BIP-341 output key `Q = TapTweak(P_internal)` and return
 /// the 32-byte x-only encoding suitable for the P2TR witness program.
 pub fn x_only_output_key(internal_pubkey: &[u8; 33]) -> Result<[u8; 32], AddressError> {
+    // BIP-341 lift_x: if P has odd Y, work with -P for the tweak
+    // addition. This must agree with FROST's `tweak()` impl which
+    // calls `into_even_y` first; otherwise the address and the
+    // signing-time output key disagree when P_internal happens to
+    // have odd Y.
+    let lifted = if internal_pubkey[0] == 0x03 {
+        let mut even = *internal_pubkey;
+        even[0] = 0x02;
+        even
+    } else if internal_pubkey[0] == 0x02 {
+        *internal_pubkey
+    } else {
+        return Err(AddressError::Tweak(TweakError::InvalidVaultPubkey));
+    };
     let encoded =
-        EncodedPoint::from_bytes(internal_pubkey).map_err(|_| TweakError::InvalidVaultPubkey)?;
+        EncodedPoint::from_bytes(&lifted).map_err(|_| TweakError::InvalidVaultPubkey)?;
     let p_internal: PublicKey = PublicKey::from_encoded_point(&encoded)
         .into_option()
         .ok_or(TweakError::InvalidVaultPubkey)?;

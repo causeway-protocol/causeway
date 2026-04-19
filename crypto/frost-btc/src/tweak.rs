@@ -130,12 +130,28 @@ pub fn compute_tap_tweak(internal_pubkey: &[u8; 33]) -> [u8; 32] {
 /// of the output key `Q`. Callers typically take `x_only(Q)` to build
 /// the P2TR witness program.
 pub fn apply_tap_tweak(internal_pubkey: &[u8; 33]) -> Result<[u8; 33], TweakError> {
-    let encoded = EncodedPoint::from_bytes(internal_pubkey)
+    // BIP-341: lift_x(x_only(P)) — i.e. if P has odd Y, work with -P
+    // for the tweak addition. The TapTweak hash itself uses just
+    // x_only(P), which is parity-agnostic. The aggregator (FROST) does
+    // the same thing via `into_even_y`, so the output keys must agree.
+    let lifted = if internal_pubkey[0] == 0x03 {
+        // Odd Y → negate to get the lifted-x point.
+        let mut even = *internal_pubkey;
+        even[0] = 0x02;
+        even
+    } else if internal_pubkey[0] == 0x02 {
+        *internal_pubkey
+    } else {
+        return Err(TweakError::InvalidVaultPubkey);
+    };
+    let encoded = EncodedPoint::from_bytes(&lifted)
         .map_err(|_| TweakError::InvalidVaultPubkey)?;
     let p_internal: PublicKey = PublicKey::from_encoded_point(&encoded)
         .into_option()
         .ok_or(TweakError::InvalidVaultPubkey)?;
 
+    // Hash uses x-only of the *internal* key (parity doesn't affect the
+    // hash; we use the original 33-byte input).
     let tap_bytes = compute_tap_tweak(internal_pubkey);
     let tap_scalar = Scalar::from_uint_unchecked(U256::from_be_slice(&tap_bytes));
 

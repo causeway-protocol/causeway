@@ -20,6 +20,7 @@
 
 pub mod address;
 pub mod broadcast;
+pub mod causeway_tweak;
 pub mod dkg;
 pub mod sighash;
 pub mod sign;

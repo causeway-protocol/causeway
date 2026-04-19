@@ -29,16 +29,21 @@ pub struct ControlService {
     /// Public key package for the active vault epoch — needed for
     /// FROST aggregation.
     pub public_key_package: Arc<frost::keys::PublicKeyPackage>,
+    /// Tenant program id — feeds the per-(tenant, path) Causeway
+    /// tweak. Loaded from `CAUSEWAY_TENANT_PROGRAM_ID_BS58` at boot.
+    pub tenant_program_id: [u8; 32],
 }
 
 impl ControlService {
     pub fn new(
         operator_endpoints: [String; 7],
         public_key_package: Arc<frost::keys::PublicKeyPackage>,
+        tenant_program_id: [u8; 32],
     ) -> Self {
         Self {
             operator_endpoints,
             public_key_package,
+            tenant_program_id,
         }
     }
 
@@ -87,6 +92,7 @@ impl CoordinatorControl for ControlService {
             sighash_kind: req.sighash_kind as u8,
             endpoints: &self.operator_endpoints,
             public_key_package: self.public_key_package.as_ref(),
+            tenant_program_id: &self.tenant_program_id,
         };
 
         let outcome = match orchestrator::run_signing_round(inputs).await {

@@ -65,7 +65,20 @@ async fn main() -> Result<()> {
     });
     let addr: std::net::SocketAddr = bind.parse().context("parse bind addr")?;
 
-    let svc = ControlService::new(operator_endpoints, Arc::new(public_key_package));
+    // Load tenant program id from env (32-byte bs58 Solana pubkey).
+    // Defaults to the committed tenant-demo program id so the demo
+    // works without extra configuration.
+    let tenant_bs58 = std::env::var("CAUSEWAY_TENANT_PROGRAM_ID_BS58")
+        .unwrap_or_else(|_| "8qbHbw2BbbTHBW1sbeqakYXVKRQM8Ne7pLK7m6CVfeR".into());
+    let tenant_program_id = decode_bs58_32(&tenant_bs58)
+        .with_context(|| format!("decode CAUSEWAY_TENANT_PROGRAM_ID_BS58={tenant_bs58}"))?;
+    tracing::info!(tenant_program_id = %tenant_bs58, "loaded tenant program id");
+
+    let svc = ControlService::new(
+        operator_endpoints,
+        Arc::new(public_key_package),
+        tenant_program_id,
+    );
     tracing::info!(%addr, "coordinator control gRPC listening");
     Server::builder()
         .add_service(svc.into_server())
@@ -73,4 +86,44 @@ async fn main() -> Result<()> {
         .await
         .context("coordinator gRPC server")?;
     Ok(())
+}
+
+fn decode_bs58_32(s: &str) -> Result<[u8; 32]> {
+    const ALPHABET: &[u8] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    let mut decoded = vec![0u8; 32 + 8];
+    let mut top = decoded.len();
+    let bytes = s.as_bytes();
+    for &c in bytes {
+        let idx = ALPHABET
+            .iter()
+            .position(|&a| a == c)
+            .ok_or_else(|| anyhow::anyhow!("bad bs58 char: {}", c as char))?;
+        let mut carry = idx as u32;
+        for j in (top..decoded.len()).rev() {
+            carry += (decoded[j] as u32) * 58;
+            decoded[j] = (carry & 0xFF) as u8;
+            carry >>= 8;
+        }
+        while carry > 0 {
+            top -= 1;
+            decoded[top] = (carry & 0xFF) as u8;
+            carry >>= 8;
+        }
+    }
+    let mut leading_zeros = 0;
+    for &c in bytes {
+        if c == b'1' {
+            leading_zeros += 1;
+        } else {
+            break;
+        }
+    }
+    let result_start = top.saturating_sub(leading_zeros);
+    let result = &decoded[result_start..];
+    if result.len() != 32 {
+        anyhow::bail!("decoded length {} != 32", result.len());
+    }
+    let mut out = [0u8; 32];
+    out.copy_from_slice(result);
+    Ok(out)
 }

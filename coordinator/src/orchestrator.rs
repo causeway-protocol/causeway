@@ -20,6 +20,7 @@
 use std::collections::BTreeMap;
 
 use anyhow::{anyhow, Context, Result};
+use causeway_frost_btc::causeway_tweak as cw_tweak;
 use causeway_frost_btc::frost;
 use causeway_frost_btc::sign;
 use tonic::transport::Channel;
@@ -57,6 +58,10 @@ pub struct OrchestratorInputs<'a> {
     pub sighash_kind: u8,
     pub endpoints: &'a [String; 7],
     pub public_key_package: &'a frost::keys::PublicKeyPackage,
+    /// Tenant program id — feeds the per-(tenant, path) Causeway tweak
+    /// applied to the PublicKeyPackage before aggregation. Must match
+    /// what the operators receive in `BeginSigningRoundRequest`.
+    pub tenant_program_id: &'a [u8; 32],
 }
 
 pub async fn run_signing_round(inputs: OrchestratorInputs<'_>) -> Result<SigningOutcome> {
@@ -70,7 +75,10 @@ pub async fn run_signing_round(inputs: OrchestratorInputs<'_>) -> Result<Signing
         asset: inputs.asset,
         sighash_kind: inputs.sighash_kind,
     };
-    let begin_request = dispatch::build_begin_request(&payload);
+    let mut begin_request = dispatch::build_begin_request(&payload);
+    // Stamp the tenant program id into the proto so operators can
+    // recompute the matching Causeway tweak.
+    begin_request.tenant_program_id = inputs.tenant_program_id.to_vec();
     let round_id_vec = begin_request
         .round_id
         .as_ref()
@@ -226,14 +234,29 @@ pub async fn run_signing_round(inputs: OrchestratorInputs<'_>) -> Result<Signing
         ));
     }
 
-    // Aggregate into a single BIP-340 Schnorr signature, applying the
-    // BIP-341 TapTweak so the result verifies under the Taproot output
-    // key. Operators use the matching `sign_with_tweak` in round 2.
+    // Apply the Causeway tenant tweak to the PublicKeyPackage so the
+    // aggregated signature verifies under the per-(tenant, path)
+    // verifying key the operators just signed under. Then chain the
+    // BIP-341 TapTweak (`merkle_root=None`).
+    let asset_byte = match inputs.asset {
+        "Btc" => 0,
+        "Eth" => 1,
+        "ZecT" => 2,
+        _ => 0,
+    };
+    let t_c = cw_tweak::compute_causeway_tweak(
+        asset_byte,
+        inputs.tenant_program_id,
+        inputs.derivation_path_canonical,
+    );
+    let causeway_tweaked_pkp =
+        cw_tweak::apply_to_public_key_package(inputs.public_key_package, &t_c)
+            .map_err(|e| anyhow!("apply causeway tweak to pkp: {e}"))?;
     let signing_package = sign::build_signing_package(commitments, inputs.sighash_to_sign);
     let aggregated = sign::aggregate_shares_with_taptweak(
         &signing_package,
         &shares,
-        inputs.public_key_package,
+        &causeway_tweaked_pkp,
         None,
     )
     .map_err(|e| anyhow!("aggregate: {e:?}"))?;

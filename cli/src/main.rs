@@ -154,6 +154,20 @@ enum Cmd {
         #[arg(long)]
         spoof_path_pubkey: Option<String>,
     },
+    /// Finish a pending request from `initiate-send`: drive FROST,
+    /// stuff witness, broadcast via bitcoind.
+    CompleteAndBroadcast {
+        #[arg(long)]
+        request_id: String,
+        #[arg(long)]
+        user_pubkey: String,
+        #[arg(long, default_value_t = 0b0011111u8)]
+        bitmask: u8,
+        #[arg(long, default_value = "localhost:50090")]
+        coordinator: String,
+        #[arg(long, default_value = "./bootstrap")]
+        bootstrap_dir: std::path::PathBuf,
+    },
     /// Spend a UTXO at the vault address: build tx, get FROST signature
     /// from the coordinator, broadcast via bitcoind.
     BtcSpend {
@@ -307,6 +321,24 @@ async fn main() -> Result<()> {
                 deadline_slots,
                 &network,
                 target,
+            )
+            .await?;
+        }
+        Cmd::CompleteAndBroadcast {
+            request_id,
+            user_pubkey,
+            bitmask,
+            coordinator,
+            bootstrap_dir,
+        } => {
+            let client = bitcoind::BitcoindClient::new(&cfg.bitcoind_rpc_url);
+            commands::complete_and_broadcast::run(
+                &bootstrap_dir,
+                &client,
+                &coordinator,
+                &request_id,
+                bitmask,
+                &user_pubkey,
             )
             .await?;
         }
