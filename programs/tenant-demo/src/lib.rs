@@ -59,6 +59,23 @@ pub mod tenant_demo {
     ) -> Result<()> {
         let asset_id_byte = causeway::state::AssetId::Btc.as_byte();
 
+        // I3' — bind the derivation path to the user's pubkey.
+        //
+        // Without this check, anyone could pass `path = victim.pubkey`
+        // and request a signature for the victim's address. We require
+        // the path to be exactly the single-segment encoding of
+        // `[user.pubkey.as_bytes()]`, so the only address a user can
+        // ever spend from is the one derived from their own pubkey.
+        require_eq!(
+            derivation_path.len(),
+            1,
+            DemoError::DerivationPathMustBeUserPubkey
+        );
+        require!(
+            derivation_path[0].as_slice() == ctx.accounts.user.key().as_ref(),
+            DemoError::DerivationPathMustBeUserPubkey
+        );
+
         // Sanity: the path hash MUST match the PDA we're signing as.
         let (expected_pda, bump) =
             derive_tenant_authority_pda(asset_id_byte, &derivation_path_hash);
@@ -117,6 +134,8 @@ pub mod tenant_demo {
 pub enum DemoError {
     #[msg("Tenant authority PDA does not match the canonical derivation")]
     TenantAuthorityPdaMismatch,
+    #[msg("derivation_path must be exactly [user.pubkey] for the per-user vault binding")]
+    DerivationPathMustBeUserPubkey,
 }
 
 pub const TENANT_REQUEST_SEED: &[u8] = b"tenant-demo:request:v1";

@@ -111,6 +111,49 @@ enum Cmd {
         #[arg(long, default_value = "testnet4")]
         network: String,
     },
+    /// Print the per-user BTC vault address. Each user gets a distinct
+    /// address keyed on their Solana pubkey via the Causeway tenant
+    /// tweak. No on-chain action.
+    OpenVault {
+        #[arg(long)]
+        user_keypair: std::path::PathBuf,
+        #[arg(long, default_value = "./bootstrap")]
+        bootstrap_dir: std::path::PathBuf,
+        #[arg(long, default_value = "testnet4")]
+        network: String,
+    },
+    /// Submit `tenant_demo::initiate_btc_send` as the user. The on-chain
+    /// program enforces that derivation_path == [user.pubkey], so this
+    /// rejects when the wrong wallet tries to spend from someone
+    /// else's vault.
+    InitiateSend {
+        #[arg(long)]
+        user_keypair: std::path::PathBuf,
+        /// Pays the Solana tx fee. Often the validator-payer keypair
+        /// in the demo (so the user doesn't need devnet SOL).
+        #[arg(long, default_value = "./bootstrap/payer.json")]
+        fee_payer: std::path::PathBuf,
+        #[arg(long)]
+        to: String,
+        #[arg(long)]
+        amount_sats: u64,
+        #[arg(long, default_value_t = 1000)]
+        fee_sats: u64,
+        /// `<txid>:<vout>` of the funding UTXO at the user's address.
+        #[arg(long)]
+        utxo: String,
+        #[arg(long, default_value_t = 4500)]
+        deadline_slots: u64,
+        #[arg(long, default_value = "./bootstrap")]
+        bootstrap_dir: std::path::PathBuf,
+        #[arg(long, default_value = "testnet4")]
+        network: String,
+        /// Negative-test escape hatch: spoof the on-chain path to a
+        /// different user's pubkey. The tenant program will reject
+        /// because the signer doesn't match.
+        #[arg(long)]
+        spoof_path_pubkey: Option<String>,
+    },
     /// Spend a UTXO at the vault address: build tx, get FROST signature
     /// from the coordinator, broadcast via bitcoind.
     BtcSpend {
@@ -225,6 +268,47 @@ async fn main() -> Result<()> {
             println!("vault P2TR address ({}): {}", network, address);
             println!("  x-only output key:        {}", hex::encode(x_only));
             println!("  tweaked compressed pubkey: {}", hex::encode(tweaked_compressed));
+        }
+        Cmd::OpenVault { user_keypair, bootstrap_dir, network } => {
+            commands::user_vault::open_vault(&bootstrap_dir, &user_keypair, &network)?;
+        }
+        Cmd::InitiateSend {
+            user_keypair,
+            fee_payer,
+            to,
+            amount_sats,
+            fee_sats,
+            utxo,
+            deadline_slots,
+            bootstrap_dir,
+            network,
+            spoof_path_pubkey,
+        } => {
+            let client = bitcoind::BitcoindClient::new(&cfg.bitcoind_rpc_url);
+            let (txid, vout) = utxo
+                .rsplit_once(':')
+                .ok_or_else(|| anyhow::anyhow!("--utxo must be <txid>:<vout>"))?;
+            let v: u32 = vout.parse().context("parse vout")?;
+            let target = spoof_path_pubkey
+                .as_deref()
+                .map(|s| s.parse::<solana_sdk::pubkey::Pubkey>())
+                .transpose()
+                .context("parse --spoof-path-pubkey")?;
+            commands::user_vault::initiate_send(
+                &bootstrap_dir,
+                &client,
+                &cfg.solana_rpc_url,
+                &user_keypair,
+                &fee_payer,
+                &to,
+                amount_sats,
+                fee_sats,
+                (txid, v),
+                deadline_slots,
+                &network,
+                target,
+            )
+            .await?;
         }
         Cmd::BtcSpend {
             to,
