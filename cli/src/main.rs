@@ -15,7 +15,7 @@
 //! Live RPC wiring lives behind the `Config` struct populated from
 //! environment variables (see `.env.example`).
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use tracing_subscriber::{fmt, EnvFilter};
 
@@ -128,6 +128,11 @@ enum Cmd {
         bootstrap_dir: std::path::PathBuf,
         #[arg(long, default_value = "testnet4")]
         network: String,
+        /// Explicit UTXO to spend in `<txid>:<vout>` form. When set we
+        /// use `gettxout include_mempool=true` so 0-confirmation
+        /// deposits are spendable too (RBF / chained-mempool spend).
+        #[arg(long)]
+        utxo: Option<String>,
     },
 }
 
@@ -229,8 +234,20 @@ async fn main() -> Result<()> {
             coordinator,
             bootstrap_dir,
             network,
+            utxo,
         } => {
             let client = bitcoind::BitcoindClient::new(&cfg.bitcoind_rpc_url);
+            let parsed = utxo
+                .as_deref()
+                .map(|s| {
+                    let (txid, vout) = s
+                        .rsplit_once(':')
+                        .ok_or_else(|| anyhow::anyhow!("--utxo must be <txid>:<vout>"))?;
+                    let v: u32 = vout.parse().context("parse vout")?;
+                    Ok::<(String, u32), anyhow::Error>((txid.to_string(), v))
+                })
+                .transpose()?;
+            let utxo_ref = parsed.as_ref().map(|(t, v)| (t.as_str(), *v));
             commands::btc_spend::run(
                 &bootstrap_dir,
                 &client,
@@ -240,6 +257,7 @@ async fn main() -> Result<()> {
                 fee_sats,
                 bitmask,
                 &network,
+                utxo_ref,
             )
             .await?;
         }

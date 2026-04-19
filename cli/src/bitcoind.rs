@@ -122,6 +122,31 @@ impl BitcoindClient {
         Ok(out)
     }
 
+    /// Look up a specific UTXO by `(txid, vout)`. Includes mempool
+    /// outputs (the `include_mempool=true` flag), so this works
+    /// against zero-confirmation deposits — useful for the demo
+    /// where we don't want to wait 10 minutes for a testnet block.
+    /// Returns `None` if the output doesn't exist or has been spent.
+    pub async fn get_txout(&self, txid: &str, vout: u32) -> Result<Option<UtxoEntry>> {
+        let v = self
+            .call("gettxout", json!([txid, vout, true]))
+            .await?;
+        if v.is_null() {
+            return Ok(None);
+        }
+        let amount_btc = v["value"]
+            .as_f64()
+            .ok_or_else(|| anyhow!("gettxout missing value"))?;
+        let value_sats = (amount_btc * 100_000_000.0).round() as u64;
+        let confirmations = v["confirmations"].as_u64().unwrap_or(0);
+        Ok(Some(UtxoEntry {
+            txid: txid.to_string(),
+            vout,
+            value_sats,
+            height: confirmations,
+        }))
+    }
+
     /// Broadcast a raw transaction. Returns the txid on success.
     pub async fn send_raw_transaction(&self, hex_tx: &str) -> Result<String> {
         let v = self

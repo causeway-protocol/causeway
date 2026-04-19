@@ -67,29 +67,47 @@ pub async fn run(
     fee_sats: u64,
     bitmask: u8,
     network_str: &str,
+    explicit_utxo: Option<(&str, u32)>,
 ) -> Result<()> {
     // Resolve vault address from the bootstrap material.
     let (source_address, _x_only, tweaked_compressed) =
         crate::commands::vault_address::run(bootstrap_dir, network_str)?;
     println!("source vault address: {source_address}");
 
-    let utxos = bitcoind
-        .scan_utxos_for_address(&source_address)
-        .await
-        .context("scan vault UTXOs")?;
-    if utxos.is_empty() {
-        return Err(anyhow!(
-            "no UTXOs at {source_address}; deposit testnet4 BTC first"
-        ));
-    }
-    // Pick the first UTXO with enough value.
-    let needed = amount_sats + fee_sats;
-    let utxo = utxos
-        .iter()
-        .find(|u| u.value_sats >= needed)
-        .ok_or_else(|| anyhow!("no UTXO with ≥ {needed} sats; have {} UTXOs", utxos.len()))?;
+    // Find a spendable UTXO. Prefer an explicitly-specified
+    // (txid:vout) — `gettxout` is mempool-aware so 0-conf deposits work.
+    // Fall back to `scantxoutset` for confirmed UTXOs.
+    let utxo = if let Some((txid, vout)) = explicit_utxo {
+        let entry = bitcoind
+            .get_txout(txid, vout)
+            .await
+            .context("gettxout for explicit utxo")?
+            .ok_or_else(|| {
+                anyhow!("no unspent output at {txid}:{vout} (already spent or never existed)")
+            })?;
+        println!(
+            "explicit UTXO {}:{}  value={} sats  confirmations={}",
+            entry.txid, entry.vout, entry.value_sats, entry.height
+        );
+        entry
+    } else {
+        let utxos = bitcoind
+            .scan_utxos_for_address(&source_address)
+            .await
+            .context("scan vault UTXOs")?;
+        if utxos.is_empty() {
+            return Err(anyhow!(
+                "no confirmed UTXOs at {source_address}; pass --utxo TXID:VOUT for a 0-conf deposit"
+            ));
+        }
+        let needed = amount_sats + fee_sats;
+        utxos
+            .into_iter()
+            .find(|u| u.value_sats >= needed)
+            .ok_or_else(|| anyhow!("no UTXO with ≥ {needed} sats"))?
+    };
     println!(
-        "selected UTXO {}:{}  value={} sats  height={}",
+        "selected UTXO {}:{}  value={} sats  confirmations={}",
         utxo.txid, utxo.vout, utxo.value_sats, utxo.height
     );
 
