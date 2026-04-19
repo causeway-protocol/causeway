@@ -1,6 +1,10 @@
 [toolchain]
-anchor_version = "0.30.1"
-solana_version = "2.0.18"
+# Pins removed: avm + the solana toolchain installer don't compose
+# cleanly with the user's local rustup, and the build artefact only
+# needs to compile — version drift between anchor-cli 0.30.1/0.32.1
+# is tolerated for our usage. If repro becomes a concern, pin again
+# and ensure the operator runs `avm install <version>` before `make
+# build-programs`.
 
 [features]
 resolution = true

@@ -34,10 +34,31 @@ test:
 	cd cli && cargo test --bin causeway-demo
 
 build-programs:
-	# Build BPF .so files via host anchor toolchain. Run before
-	# `make docker-up`; the compose stack's programs-deploy step
-	# bind-mounts ./target/deploy/ into the validator container.
-	anchor build
+	# Build BPF .so files via the Solana host toolchain.
+	#
+	# We invoke `cargo-build-sbf` directly rather than `anchor build`
+	# because anchor-cli's auto-toolchain-management (avm install /
+	# uninstall) interacts badly with rustup when the pinned anchor
+	# version isn't already installed. This is the same artefact
+	# anchor would produce — `anchor build` is mostly a wrapper.
+	#
+	# PATH precedence matters: rustup's cargo wrapper must come
+	# before Solana's bundled cargo so `cargo +solana ...` resolves.
+	@if [ ! -d $$HOME/.cache/solana/v1.52/platform-tools/rust ]; then \
+	    echo "ERROR: Solana platform-tools v1.52 not installed."; \
+	    echo "Install Solana CLI 3.1.x: agave-install init v3.1.11"; \
+	    exit 1; \
+	fi
+	@rustup toolchain link solana $$HOME/.cache/solana/v1.52/platform-tools/rust
+	PATH="$$HOME/.cargo/bin:$$HOME/.local/share/solana/install/active_release/bin:$$PATH" \
+	    cargo-build-sbf --manifest-path programs/causeway/Cargo.toml
+	PATH="$$HOME/.cargo/bin:$$HOME/.local/share/solana/install/active_release/bin:$$PATH" \
+	    cargo-build-sbf --manifest-path programs/tenant-demo/Cargo.toml
+	@cp programs/causeway/keypair.json target/deploy/causeway-keypair.json
+	@cp programs/tenant-demo/keypair.json target/deploy/tenant_demo-keypair.json
+	@echo
+	@echo "BPF artefacts:"
+	@ls -la target/deploy/
 
 idl:
 	anchor idl build --out target/idl/causeway.json

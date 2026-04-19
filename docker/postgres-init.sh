@@ -9,7 +9,9 @@
 set -euo pipefail
 
 for i in 1 2 3 4 5 6; do
-    psql -v ON_ERROR_STOP=1 --username "${POSTGRES_USER}" <<-SQL
+    psql -v ON_ERROR_STOP=1 \
+         --username "${POSTGRES_USER}" \
+         --dbname "${POSTGRES_DB}" <<-SQL
         CREATE DATABASE causeway_operator_${i};
         GRANT ALL PRIVILEGES ON DATABASE causeway_operator_${i} TO ${POSTGRES_USER};
 SQL
