@@ -103,6 +103,24 @@ enum Cmd {
         #[arg(long, default_value = "testnet4")]
         network: String,
     },
+    /// Spend a UTXO at the vault address: build tx, get FROST signature
+    /// from the coordinator, broadcast via bitcoind.
+    BtcSpend {
+        #[arg(long)]
+        to: String,
+        #[arg(long)]
+        amount_sats: u64,
+        #[arg(long, default_value_t = 1000)]
+        fee_sats: u64,
+        #[arg(long, default_value_t = 0b0011111u8)]
+        bitmask: u8,
+        #[arg(long, default_value = "localhost:50090")]
+        coordinator: String,
+        #[arg(long, default_value = "./bootstrap")]
+        bootstrap_dir: std::path::PathBuf,
+        #[arg(long, default_value = "testnet4")]
+        network: String,
+    },
 }
 
 #[tokio::main]
@@ -193,6 +211,28 @@ async fn main() -> Result<()> {
             println!("vault P2TR address ({}): {}", network, address);
             println!("  x-only output key:        {}", hex::encode(x_only));
             println!("  tweaked compressed pubkey: {}", hex::encode(tweaked_compressed));
+        }
+        Cmd::BtcSpend {
+            to,
+            amount_sats,
+            fee_sats,
+            bitmask,
+            coordinator,
+            bootstrap_dir,
+            network,
+        } => {
+            let client = bitcoind::BitcoindClient::new(&cfg.bitcoind_rpc_url);
+            commands::btc_spend::run(
+                &bootstrap_dir,
+                &client,
+                &coordinator,
+                &to,
+                amount_sats,
+                fee_sats,
+                bitmask,
+                &network,
+            )
+            .await?;
         }
     }
 

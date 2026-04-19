@@ -31,6 +31,7 @@ tonic = "0.12"
 prost = "0.13"
 rand = "0.8"
 ed25519-dalek = { version = "2", features = ["rand_core"] }
+bitcoin = { version = "0.32", default-features = false, features = ["std", "rand"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util"] }
