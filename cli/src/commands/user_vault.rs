@@ -102,7 +102,7 @@ pub fn open_vault(bootstrap_dir: &Path, user_keypair_path: &Path, network: &str)
     };
 
     ui::banner("Open Vault");
-    ui::step("user (Solana pk):", &ui::cyan(&user.pubkey().to_string()));
+    ui::step("user pubkey:", &ui::cyan(&user.pubkey().to_string()));
     ui::step("network:", network);
     ui::step("vault address:", &ui::bold(&ui::green(&address)));
     println!();
@@ -155,8 +155,8 @@ pub async fn initiate_send(
         ));
         println!();
     }
-    ui::step("user (signer):", &ui::cyan(&user.pubkey().to_string()));
-    ui::step("path pubkey:", &ui::cyan(&path_pubkey.to_string()));
+    ui::step("signer pubkey:", &ui::cyan(&user.pubkey().to_string()));
+    ui::step("vault path pubkey:", &ui::cyan(&path_pubkey.to_string()));
     ui::step("vault address:", &ui::bold(&vault_address));
 
     let bitcoin_net = parse_network(network_str)?;
