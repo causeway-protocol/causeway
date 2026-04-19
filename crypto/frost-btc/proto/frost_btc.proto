@@ -82,6 +82,13 @@ message SubmitRound2SharesResponse {
   // participant, this populates their participant_index. Coordinator
   // excludes them and increments attempt_index.
   uint32 identifiable_abort_index = 4;
+  // Operator's I4 attestation Ed25519 signature (64 bytes), produced
+  // over the canonical complete_signing payload hash. Empty when the
+  // operator hasn't yet computed it (e.g. on rejection).
+  bytes operator_attestation = 5;
+  // Operator's identity Ed25519 verifying key (32 bytes). The
+  // coordinator binds this into the on-chain Ed25519 sysvar walk.
+  bytes operator_identity_pubkey = 6;
 }
 
 service OperatorSigning {

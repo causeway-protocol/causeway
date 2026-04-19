@@ -90,6 +90,18 @@ enum Cmd {
         sighash: Option<String>,
         #[arg(long, default_value = "localhost:50090")]
         coordinator: String,
+        /// When set, verify the returned signature against the
+        /// BIP-341 tweaked vault key from this bootstrap dir.
+        #[arg(long)]
+        verify_bootstrap_dir: Option<std::path::PathBuf>,
+    },
+    /// Print the testnet4 P2TR address controlled by the FROST quorum
+    /// (key-spend Taproot output of the DKG verifying key).
+    VaultAddress {
+        #[arg(long, default_value = "./bootstrap")]
+        bootstrap_dir: std::path::PathBuf,
+        #[arg(long, default_value = "testnet4")]
+        network: String,
     },
 }
 
@@ -165,14 +177,22 @@ async fn main() -> Result<()> {
         Cmd::BootstrapOperators { asset, epoch, output_dir } => {
             commands::bootstrap_operators::run(&asset, epoch, 5, 7, &output_dir)?;
         }
-        Cmd::CoordinateSign { path, bitmask, sighash, coordinator } => {
+        Cmd::CoordinateSign { path, bitmask, sighash, coordinator, verify_bootstrap_dir } => {
             commands::coordinate_sign::run(
                 &coordinator,
                 &path,
                 sighash.as_deref(),
                 bitmask,
+                verify_bootstrap_dir.as_deref(),
             )
             .await?;
+        }
+        Cmd::VaultAddress { bootstrap_dir, network } => {
+            let (address, x_only, tweaked_compressed) =
+                commands::vault_address::run(&bootstrap_dir, &network)?;
+            println!("vault P2TR address ({}): {}", network, address);
+            println!("  x-only output key:        {}", hex::encode(x_only));
+            println!("  tweaked compressed pubkey: {}", hex::encode(tweaked_compressed));
         }
     }
 

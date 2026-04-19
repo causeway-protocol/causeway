@@ -212,15 +212,11 @@ pub async fn run_signing_round(inputs: OrchestratorInputs<'_>) -> Result<Signing
             .with_context(|| format!("deserialize share from operator {idx}"))?;
         shares.insert(id, parsed);
 
-        // Operator daemons cache their attestation in the transcript;
-        // for the demo we re-derive it client-side via a follow-up
-        // call. For now we leave attestations empty unless the operator
-        // returned one inline (it doesn't in the proto today). The CLI
-        // will sign the on-chain ix without cross-attestations in the
-        // demo path; production wiring lands when we add the cached-
-        // attestation fetch RPC.
-        let _ = idx;
-        let _ = &mut attestations;
+        if resp.operator_attestation.len() == 64 {
+            let mut sig = [0u8; 64];
+            sig.copy_from_slice(&resp.operator_attestation);
+            attestations.push((*idx, sig));
+        }
     }
     if shares.len() != need {
         return Err(anyhow!(
@@ -230,10 +226,17 @@ pub async fn run_signing_round(inputs: OrchestratorInputs<'_>) -> Result<Signing
         ));
     }
 
-    // Aggregate into a single BIP-340 Schnorr signature.
+    // Aggregate into a single BIP-340 Schnorr signature, applying the
+    // BIP-341 TapTweak so the result verifies under the Taproot output
+    // key. Operators use the matching `sign_with_tweak` in round 2.
     let signing_package = sign::build_signing_package(commitments, inputs.sighash_to_sign);
-    let aggregated = sign::aggregate_shares(&signing_package, &shares, inputs.public_key_package)
-        .map_err(|e| anyhow!("aggregate: {e:?}"))?;
+    let aggregated = sign::aggregate_shares_with_taptweak(
+        &signing_package,
+        &shares,
+        inputs.public_key_package,
+        None,
+    )
+    .map_err(|e| anyhow!("aggregate: {e:?}"))?;
     let sig_bytes = aggregated
         .serialize()
         .map_err(|e| anyhow!("serialize aggregated signature: {e:?}"))?;

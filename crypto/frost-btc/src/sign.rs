@@ -56,6 +56,19 @@ pub fn run_round2(
     Ok(share)
 }
 
+/// Round-2 sign with the BIP-341 TapTweak applied. `merkle_root` is the
+/// Taproot merkle root for script-path spending, or `None` for the
+/// standard key-spend output. Returns the participant's tweaked share.
+pub fn run_round2_with_taptweak(
+    signing_package: &frost::SigningPackage,
+    nonces: &round1::SigningNonces,
+    key_package: &frost::keys::KeyPackage,
+    merkle_root: Option<&[u8]>,
+) -> Result<round2::SignatureShare, SignError> {
+    let share = round2::sign_with_tweak(signing_package, nonces, key_package, merkle_root)?;
+    Ok(share)
+}
+
 /// Aggregate `k_sig` signature shares into a single 64-byte BIP-340
 /// Schnorr signature. The coordinator runs this; any party can — the
 /// aggregation only consumes public material.
@@ -69,6 +82,20 @@ pub fn aggregate_shares(
     public_key_package: &frost::keys::PublicKeyPackage,
 ) -> Result<frost::Signature, SignError> {
     let signature = frost::aggregate(signing_package, shares, public_key_package)?;
+    Ok(signature)
+}
+
+/// Aggregate with the BIP-341 TapTweak applied. The resulting 64-byte
+/// BIP-340 signature verifies under the *tweaked* output key
+/// `Q = P + TaggedHash("TapTweak", x_only(P) || merkle_root) · G`.
+pub fn aggregate_shares_with_taptweak(
+    signing_package: &frost::SigningPackage,
+    shares: &BTreeMap<Identifier, round2::SignatureShare>,
+    public_key_package: &frost::keys::PublicKeyPackage,
+    merkle_root: Option<&[u8]>,
+) -> Result<frost::Signature, SignError> {
+    let signature =
+        frost::aggregate_with_tweak(signing_package, shares, public_key_package, merkle_root)?;
     Ok(signature)
 }
 

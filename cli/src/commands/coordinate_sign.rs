@@ -5,7 +5,11 @@
 //! string; the coordinator dispatches to operators 0..=4 (the first
 //! five participants) and aggregates the round-2 shares.
 
+use std::path::Path;
+
 use anyhow::{anyhow, Context, Result};
+use causeway_frost_btc::frost;
+use causeway_frost_btc::frost::keys::Tweak;
 use sha2::{Digest, Sha256};
 
 pub mod proto {
@@ -20,6 +24,7 @@ pub async fn run(
     path: &str,
     sighash_hex: Option<&str>,
     bitmask_byte: u8,
+    bootstrap_dir: Option<&Path>,
 ) -> Result<()> {
     let url = if coordinator_url.starts_with("http") {
         coordinator_url.to_string()
@@ -66,6 +71,7 @@ pub async fn run(
         sighash_kind: 0,
     };
 
+    let sighash_for_verify = req.sighash_to_sign.clone();
     let resp = client
         .run_signing_round(req)
         .await
@@ -81,5 +87,38 @@ pub async fn run(
         hex::encode(&resp.final_signature)
     );
     println!("  attestations collected: {}", resp.attestations.len());
+
+    if let Some(dir) = bootstrap_dir {
+        match verify_against_tweaked_vault(dir, &resp.final_signature, &sighash_for_verify) {
+            Ok(()) => println!(
+                "  ✓ signature verifies under the BIP-341 tweaked vault output key"
+            ),
+            Err(e) => println!("  ✗ verification failed: {e:#}"),
+        }
+    }
+    Ok(())
+}
+
+fn verify_against_tweaked_vault(
+    bootstrap_dir: &Path,
+    sig_bytes: &[u8],
+    msg: &[u8],
+) -> Result<()> {
+    let pkp_hex = std::fs::read_to_string(bootstrap_dir.join("public-key-package.hex"))
+        .context("read public-key-package.hex")?;
+    let pkp_bytes = hex::decode(pkp_hex.trim()).context("decode public-key-package hex")?;
+    let pkp = frost::keys::PublicKeyPackage::deserialize(&pkp_bytes)?;
+    let tweaked = pkp.clone().tweak::<&[u8]>(None);
+    if sig_bytes.len() != 64 {
+        return Err(anyhow!("signature length {} != 64", sig_bytes.len()));
+    }
+    let mut sig_arr = [0u8; 64];
+    sig_arr.copy_from_slice(sig_bytes);
+    let signature = frost::Signature::deserialize(&sig_arr)
+        .map_err(|e| anyhow!("deserialize signature: {e:?}"))?;
+    tweaked
+        .verifying_key()
+        .verify(msg, &signature)
+        .map_err(|e| anyhow!("frost verify: {e:?}"))?;
     Ok(())
 }

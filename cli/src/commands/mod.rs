@@ -9,4 +9,5 @@ pub mod fund_status;
 pub mod init_protocol;
 pub mod init_vault;
 pub mod send;
+pub mod vault_address;
 pub mod watch;

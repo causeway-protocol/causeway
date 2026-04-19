@@ -296,9 +296,16 @@ impl OperatorSigning for OperatorService {
             commitments.clone(),
             &round_row.sighash_to_sign,
         );
-        let my_share =
-            sign::run_round2(&signing_package, &my_nonces.nonces, &signing.key_package)
-                .map_err(|e| Status::internal(format!("round2 sign: {e:?}")))?;
+        // Use the BIP-341 TapTweak path so the aggregated signature
+        // verifies under the Taproot output key (key-spend; merkle_root
+        // is None for the demo's no-script-tree vault).
+        let my_share = sign::run_round2_with_taptweak(
+            &signing_package,
+            &my_nonces.nonces,
+            &signing.key_package,
+            None,
+        )
+        .map_err(|e| Status::internal(format!("round2 sign: {e:?}")))?;
 
         // Drop nonces (single-use) and stash signing_package + my_share.
         nonces_map.remove(&round_id);
@@ -403,6 +410,9 @@ impl OperatorSigning for OperatorService {
             );
         }
 
+        let identity_pubkey = ed25519_dalek::VerifyingKey::from(&signing.identity)
+            .to_bytes()
+            .to_vec();
         Ok(Response::new(SubmitRound2SharesResponse {
             accepted: true,
             my_share: Some(Round2Share {
@@ -411,6 +421,8 @@ impl OperatorSigning for OperatorService {
             }),
             existing_round_id: None,
             identifiable_abort_index: 0,
+            operator_attestation: attestation_sig.to_vec(),
+            operator_identity_pubkey: identity_pubkey,
         }))
     }
 }
