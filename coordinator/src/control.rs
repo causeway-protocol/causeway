@@ -1,0 +1,129 @@
+//! CoordinatorControl gRPC service — the CLI's hand into the daemon.
+//!
+//! The daemon exposes a single RPC, `RunSigningRound`, that takes a
+//! signing tuple and returns the aggregated 64-byte BIP-340 Schnorr
+//! signature plus per-operator attestations. The CLI then assembles
+//! the on-chain `complete_signing` transaction.
+
+use std::sync::Arc;
+
+use causeway_frost_btc::frost;
+use tonic::{Request, Response, Status};
+
+use crate::orchestrator::{self, OrchestratorInputs};
+
+pub mod proto {
+    tonic::include_proto!("causeway.coordinator.v1");
+}
+
+use proto::coordinator_control_server::{CoordinatorControl, CoordinatorControlServer};
+use proto::{
+    OperatorAttestation, RunSigningRoundRequest, RunSigningRoundResponse,
+};
+
+/// Per-process state for the control plane.
+pub struct ControlService {
+    /// Operator gRPC endpoints, indexed 0..=6 (matches participating
+    /// bitmask layout).
+    pub operator_endpoints: [String; 7],
+    /// Public key package for the active vault epoch — needed for
+    /// FROST aggregation.
+    pub public_key_package: Arc<frost::keys::PublicKeyPackage>,
+}
+
+impl ControlService {
+    pub fn new(
+        operator_endpoints: [String; 7],
+        public_key_package: Arc<frost::keys::PublicKeyPackage>,
+    ) -> Self {
+        Self {
+            operator_endpoints,
+            public_key_package,
+        }
+    }
+
+    pub fn into_server(self) -> CoordinatorControlServer<Self> {
+        CoordinatorControlServer::new(self)
+    }
+}
+
+#[tonic::async_trait]
+impl CoordinatorControl for ControlService {
+    async fn run_signing_round(
+        &self,
+        request: Request<RunSigningRoundRequest>,
+    ) -> Result<Response<RunSigningRoundResponse>, Status> {
+        let req = request.into_inner();
+        if req.signing_request_pda.len() != 32 {
+            return Err(Status::invalid_argument("signing_request_pda must be 32 bytes"));
+        }
+        if req.sighash_to_sign.len() != 32 {
+            return Err(Status::invalid_argument("sighash_to_sign must be 32 bytes"));
+        }
+        if req.derivation_path_hash.len() != 32 {
+            return Err(Status::invalid_argument("derivation_path_hash must be 32 bytes"));
+        }
+        if req.attempt_index > u8::MAX as u32 {
+            return Err(Status::invalid_argument("attempt_index out of range"));
+        }
+        let mut pda = [0u8; 32];
+        pda.copy_from_slice(&req.signing_request_pda);
+        let mut sighash = [0u8; 32];
+        sighash.copy_from_slice(&req.sighash_to_sign);
+        let mut path_hash = [0u8; 32];
+        path_hash.copy_from_slice(&req.derivation_path_hash);
+
+        let bitmask_byte = req.participating_bitmask as u8;
+        let participating = bitmask_to_bools(bitmask_byte);
+
+        let inputs = OrchestratorInputs {
+            signing_request_pda: &pda,
+            sighash_to_sign: &sighash,
+            derivation_path_canonical: &req.derivation_path_canonical,
+            derivation_path_hash: &path_hash,
+            attempt_index: req.attempt_index as u8,
+            participating: &participating,
+            asset: &req.asset,
+            sighash_kind: req.sighash_kind as u8,
+            endpoints: &self.operator_endpoints,
+            public_key_package: self.public_key_package.as_ref(),
+        };
+
+        let outcome = match orchestrator::run_signing_round(inputs).await {
+            Ok(o) => o,
+            Err(e) => {
+                tracing::warn!(error = %e, "signing round failed");
+                return Ok(Response::new(RunSigningRoundResponse {
+                    success: false,
+                    round_id: Vec::new(),
+                    final_signature: Vec::new(),
+                    attestations: Vec::new(),
+                    error_message: format!("{e:#}"),
+                }));
+            }
+        };
+
+        Ok(Response::new(RunSigningRoundResponse {
+            success: true,
+            round_id: outcome.round_id.to_vec(),
+            final_signature: outcome.final_signature.to_vec(),
+            attestations: outcome
+                .attestations
+                .into_iter()
+                .map(|(idx, sig)| OperatorAttestation {
+                    participant_index: idx as u32,
+                    ed25519_signature: sig.to_vec(),
+                })
+                .collect(),
+            error_message: String::new(),
+        }))
+    }
+}
+
+fn bitmask_to_bools(byte: u8) -> [bool; 7] {
+    let mut out = [false; 7];
+    for i in 0..7 {
+        out[i] = (byte & (1 << i)) != 0;
+    }
+    out
+}

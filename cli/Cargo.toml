@@ -27,6 +27,13 @@ hex = "0.4"
 sha2 = "0.10"
 causeway-derive = { path = "../sdks/causeway-derive-rs" }
 causeway-frost-btc = { path = "../crypto/frost-btc" }
+tonic = "0.12"
+prost = "0.13"
+rand = "0.8"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util"] }
+
+[build-dependencies]
+tonic-build = "0.12"

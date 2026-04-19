@@ -4,11 +4,13 @@
 //! daemon; tests pull them in via `causeway_operator::…`.
 
 pub mod attestation;
+pub mod bootstrap;
 pub mod db;
 pub mod grpc;
 pub mod round;
 pub mod secret;
 pub mod share_db;
+pub mod state;
 pub mod timeout;
 pub mod transcript;
 pub mod validation;

@@ -1,0 +1,37 @@
+syntax = "proto3";
+
+// CLI ↔ coordinator control plane. The CLI hands a target signing tuple
+// (PDA, sighash, derivation path, attempt, participating bitmask) to
+// the coordinator and the coordinator drives the FROST round across
+// the operator daemons, returning the aggregated 64-byte BIP-340
+// Schnorr signature plus the per-operator I4 attestations.
+
+package causeway.coordinator.v1;
+
+message RunSigningRoundRequest {
+  bytes signing_request_pda = 1;       // 32 bytes
+  bytes sighash_to_sign = 2;           // 32 bytes
+  bytes derivation_path_canonical = 3; // ≤ 133 bytes
+  bytes derivation_path_hash = 4;      // 32 bytes
+  uint32 attempt_index = 5;            // 0..=MAX_RETRIES
+  uint32 participating_bitmask = 6;    // low 7 bits set per M1 5-of-7
+  string asset = 7;                    // "Btc" | "Eth" | "ZecT"
+  uint32 sighash_kind = 8;
+}
+
+message OperatorAttestation {
+  uint32 participant_index = 1;
+  bytes ed25519_signature = 2; // 64 bytes
+}
+
+message RunSigningRoundResponse {
+  bool success = 1;
+  bytes round_id = 2;          // 32 bytes
+  bytes final_signature = 3;   // 64 bytes (BIP-340 Schnorr)
+  repeated OperatorAttestation attestations = 4;
+  string error_message = 5;    // populated when success=false
+}
+
+service CoordinatorControl {
+  rpc RunSigningRound(RunSigningRoundRequest) returns (RunSigningRoundResponse);
+}

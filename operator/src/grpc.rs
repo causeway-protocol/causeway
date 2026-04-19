@@ -1,13 +1,20 @@
 //! Operator gRPC service implementation.
 //!
-//! Skeleton — only the `BeginSigningRound` handler is wired in this
-//! commit; the round-1 and round-2 handlers land in commit #126
-//! (operator round runner integration). For now `BeginSigningRound`
-//! exercises the dispatch evaluator + on-chain validator and returns
-//! the appropriate `BeginSigningRoundOutcome`.
+//! Wires the proto3 `OperatorSigning` service to the in-memory transcript
+//! store + FROST round-1 / round-2 logic. Each handler narrows the
+//! protobuf request to the round state machine in `round.rs`, then
+//! shells out to `causeway_frost_btc::sign` for the cryptographic step.
+//!
+//! Round-1 nonce material is held in `state::SigningState::nonces_by_round`
+//! and never touches disk; round-1 commitments and round-2 shares for
+//! peers come in over the wire and are not persisted. The transcript
+//! store records the round-state machine transitions only.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use causeway_frost_btc::frost;
+use causeway_frost_btc::sign;
 use tokio::sync::Mutex;
 use tonic::{Request, Response, Status};
 
@@ -18,31 +25,84 @@ pub mod proto {
 use proto::operator_signing_server::{OperatorSigning, OperatorSigningServer};
 use proto::{
     BeginSigningRoundOutcome, BeginSigningRoundRequest, BeginSigningRoundResponse,
-    Round1Commitment, RoundId as ProtoRoundId, SubmitRound1CommitmentsRequest,
+    Round1Commitment, Round2Share, RoundId as ProtoRoundId, SubmitRound1CommitmentsRequest,
     SubmitRound1CommitmentsResponse, SubmitRound2SharesRequest, SubmitRound2SharesResponse,
 };
 
+use crate::attestation::{build_payload_hash, AttestationInputs};
+use crate::round::Terminal;
+use crate::state::{identifier_for, RoundNonces, SigningState};
 use crate::transcript::InMemoryTranscriptStore;
 
-/// Operator service state. The transcript store is shared across all
-/// concurrent gRPC calls under a single `Mutex` for now — round
-/// dispatch is low-frequency (one per signing request per ~30 seconds)
-/// so contention isn't a concern.
-#[derive(Default)]
+/// Per-round shared state between Round1Commitments and Round2Shares.
+/// Holds the SigningPackage assembled from peer commitments, plus this
+/// operator's already-computed round-2 share, ready to hand back when
+/// SubmitRound2Shares is called.
+struct RoundCryptoState {
+    signing_package: frost::SigningPackage,
+    my_share: frost::round2::SignatureShare,
+}
+
+/// Operator service state. Holds a single `SigningState` (one share per
+/// epoch — M1 freeze) plus the in-memory transcript store. Concurrent
+/// rounds for *different* PDAs are supported; the round state machine
+/// enforces "at most one non-terminal round per PDA".
 pub struct OperatorService {
-    /// In-memory transcript for tests + the `cargo run` happy path.
-    /// The Postgres-backed equivalent lands in commit #119 wired into
-    /// the same handler.
     pub store: Arc<Mutex<InMemoryTranscriptStore>>,
+    pub signing: Option<Arc<SigningState>>,
+    /// Per-round cryptographic intermediate state, keyed by round_id.
+    /// Populated by SubmitRound1Commitments, drained by
+    /// SubmitRound2Shares on completion.
+    round_crypto: Arc<Mutex<std::collections::HashMap<[u8; 32], RoundCryptoState>>>,
+    /// Operator-set identity pubkeys (1..=7), used to bind the
+    /// participating-bitmask byte into the I4 attestation payload.
+    pub operator_set: [[u8; 32]; 7],
+    /// Vault address (32 bytes) used in the I4 attestation payload.
+    pub vault: [u8; 32],
+    /// Tenant address used in the I4 attestation payload.
+    pub tenant: [u8; 32],
 }
 
 impl OperatorService {
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            store: Arc::new(Mutex::new(InMemoryTranscriptStore::new())),
+            signing: None,
+            round_crypto: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            operator_set: [[0u8; 32]; 7],
+            vault: [0u8; 32],
+            tenant: [0u8; 32],
+        }
+    }
+
+    pub fn with_signing(mut self, signing: Arc<SigningState>) -> Self {
+        self.signing = Some(signing);
+        self
+    }
+
+    pub fn with_operator_set(mut self, set: [[u8; 32]; 7]) -> Self {
+        self.operator_set = set;
+        self
+    }
+
+    pub fn with_vault(mut self, vault: [u8; 32]) -> Self {
+        self.vault = vault;
+        self
+    }
+
+    pub fn with_tenant(mut self, tenant: [u8; 32]) -> Self {
+        self.tenant = tenant;
+        self
     }
 
     pub fn into_server(self) -> OperatorSigningServer<Self> {
         OperatorSigningServer::new(self)
+    }
+}
+
+impl Default for OperatorService {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -73,9 +133,10 @@ impl OperatorSigning for OperatorService {
         let mut pda = [0u8; 32];
         pda.copy_from_slice(&req.signing_request_pda);
 
-        // Evaluate the dispatch against the in-memory store.
         let mut store = self.store.lock().await;
-        let active = store.lookup_active(&pda).map(|r| (r.state, r.round_id, r.attempt_index));
+        let active = store
+            .lookup_active(&pda)
+            .map(|r| (r.state, r.round_id, r.attempt_index));
         let attempt = req.attempt_index as u8;
 
         match crate::round::evaluate_dispatch(active, (round_id_arr, attempt)) {
@@ -85,11 +146,6 @@ impl OperatorSigning for OperatorService {
                 }
                 let mut sighash = [0u8; 32];
                 sighash.copy_from_slice(&req.sighash_to_sign);
-
-                // Path-hash binding: the operator computes the canonical
-                // hash from the bytes the coordinator handed it. This is
-                // the same hash that goes into round_id and payload_hash
-                // downstream.
                 let path_hash = sha256_of(&req.derivation_path_canonical);
 
                 let inserted = store.insert_initialized(
@@ -100,89 +156,262 @@ impl OperatorSigning for OperatorService {
                     sighash,
                     path_hash,
                 );
+                drop(store);
 
-                let response = BeginSigningRoundResponse {
+                let my_commitment = if inserted {
+                    let signing = self
+                        .signing
+                        .as_ref()
+                        .ok_or_else(|| Status::failed_precondition("operator share not loaded"))?;
+                    let r1 = sign::run_round1(&signing.key_package);
+                    let commitment_bytes = r1
+                        .commitment
+                        .serialize()
+                        .map_err(|e| Status::internal(format!("serialize commitment: {e:?}")))?;
+                    self.signing
+                        .as_ref()
+                        .unwrap()
+                        .nonces_by_round
+                        .lock()
+                        .await
+                        .insert(
+                            round_id_arr,
+                            RoundNonces {
+                                nonces: r1.nonces,
+                                commitment: r1.commitment,
+                            },
+                        );
+                    Some(Round1Commitment {
+                        participant_index: signing.participant_index as u32,
+                        commitment_bytes,
+                    })
+                } else {
+                    None
+                };
+
+                Ok(Response::new(BeginSigningRoundResponse {
                     outcome: BeginSigningRoundOutcome::Accepted as i32,
                     existing_round_id: None,
                     pre_commit_state: true,
-                    my_round1_commitment: if inserted {
-                        Some(Round1Commitment {
-                            participant_index: 0,
-                            commitment_bytes: Vec::new(),
-                        })
-                    } else {
-                        None
-                    },
-                };
-                Ok(Response::new(response))
+                    my_round1_commitment: my_commitment,
+                }))
             }
             Err(transition_err) => {
                 use crate::round::TransitionError;
-                match transition_err {
-                    TransitionError::PreCommitConflict { active } => {
-                        // Operator hasn't committed cryptographic state yet
-                        // for the active round, so the coordinator with
-                        // the lex-smaller round_id can still try to
-                        // supersede via the lex-tiebreak path.
-                        Ok(Response::new(BeginSigningRoundResponse {
-                            outcome: BeginSigningRoundOutcome::RoundConflict as i32,
-                            existing_round_id: Some(ProtoRoundId {
-                                bytes: active.to_vec(),
-                            }),
-                            pre_commit_state: true,
-                            my_round1_commitment: None,
-                        }))
-                    }
-                    TransitionError::PostCommitLocked { active } => {
-                        // Cryptographic state entered. Lex tiebreak is
-                        // off the table — coordinator must defer.
-                        Ok(Response::new(BeginSigningRoundResponse {
-                            outcome: BeginSigningRoundOutcome::RoundConflict as i32,
-                            existing_round_id: Some(ProtoRoundId {
-                                bytes: active.to_vec(),
-                            }),
-                            pre_commit_state: false,
-                            my_round1_commitment: None,
-                        }))
-                    }
-                    TransitionError::PdaAlreadyHasActiveRound => {
-                        Ok(Response::new(BeginSigningRoundResponse {
-                            outcome: BeginSigningRoundOutcome::RoundConflict as i32,
-                            existing_round_id: None,
-                            pre_commit_state: false,
-                            my_round1_commitment: None,
-                        }))
-                    }
-                    TransitionError::InvalidTransition => {
-                        Ok(Response::new(BeginSigningRoundResponse {
-                            outcome: BeginSigningRoundOutcome::BadAttemptIndex as i32,
-                            existing_round_id: None,
-                            pre_commit_state: false,
-                            my_round1_commitment: None,
-                        }))
-                    }
-                }
+                let resp = match transition_err {
+                    TransitionError::PreCommitConflict { active } => BeginSigningRoundResponse {
+                        outcome: BeginSigningRoundOutcome::RoundConflict as i32,
+                        existing_round_id: Some(ProtoRoundId {
+                            bytes: active.to_vec(),
+                        }),
+                        pre_commit_state: true,
+                        my_round1_commitment: None,
+                    },
+                    TransitionError::PostCommitLocked { active } => BeginSigningRoundResponse {
+                        outcome: BeginSigningRoundOutcome::RoundConflict as i32,
+                        existing_round_id: Some(ProtoRoundId {
+                            bytes: active.to_vec(),
+                        }),
+                        pre_commit_state: false,
+                        my_round1_commitment: None,
+                    },
+                    TransitionError::PdaAlreadyHasActiveRound => BeginSigningRoundResponse {
+                        outcome: BeginSigningRoundOutcome::RoundConflict as i32,
+                        existing_round_id: None,
+                        pre_commit_state: false,
+                        my_round1_commitment: None,
+                    },
+                    TransitionError::InvalidTransition => BeginSigningRoundResponse {
+                        outcome: BeginSigningRoundOutcome::BadAttemptIndex as i32,
+                        existing_round_id: None,
+                        pre_commit_state: false,
+                        my_round1_commitment: None,
+                    },
+                };
+                Ok(Response::new(resp))
             }
         }
     }
 
     async fn submit_round1_commitments(
         &self,
-        _request: Request<SubmitRound1CommitmentsRequest>,
+        request: Request<SubmitRound1CommitmentsRequest>,
     ) -> Result<Response<SubmitRound1CommitmentsResponse>, Status> {
-        // Body lands in commit #126.
-        Err(Status::unimplemented(
-            "SubmitRound1Commitments lands in the round-runner integration commit",
-        ))
+        let req = request.into_inner();
+        let signing = self
+            .signing
+            .as_ref()
+            .ok_or_else(|| Status::failed_precondition("operator share not loaded"))?;
+
+        let round_id_bytes = req
+            .round_id
+            .as_ref()
+            .map(|r| r.bytes.clone())
+            .ok_or_else(|| Status::invalid_argument("round_id required"))?;
+        if round_id_bytes.len() != 32 {
+            return Err(Status::invalid_argument("round_id must be 32 bytes"));
+        }
+        let mut round_id = [0u8; 32];
+        round_id.copy_from_slice(&round_id_bytes);
+
+        // Look up our own nonces stashed from BeginSigningRound.
+        let mut nonces_map = signing.nonces_by_round.lock().await;
+        let my_nonces = nonces_map.get(&round_id).ok_or_else(|| {
+            Status::failed_precondition("no nonces for this round_id (begin_signing_round first)")
+        })?;
+
+        // Look up the round to recover the sighash bytes.
+        let round_row = {
+            let store = self.store.lock().await;
+            store.lookup_by_round_id(&round_id)
+        };
+        let round_row = round_row
+            .ok_or_else(|| Status::failed_precondition("round not found in transcript store"))?;
+
+        // Assemble commitments map. Includes our own + every peer's.
+        let mut commitments: BTreeMap<frost::Identifier, frost::round1::SigningCommitments> =
+            BTreeMap::new();
+        // Insert ours from local memory.
+        let our_id = identifier_for(signing.participant_index)
+            .map_err(|e| Status::internal(format!("identifier: {e:?}")))?;
+        commitments.insert(our_id, my_nonces.commitment.clone());
+        for c in &req.commitments {
+            let id = identifier_for(c.participant_index as u16)
+                .map_err(|e| Status::invalid_argument(format!("bad participant idx: {e:?}")))?;
+            if id == our_id {
+                continue; // skip; we trust local memory
+            }
+            let parsed = frost::round1::SigningCommitments::deserialize(&c.commitment_bytes)
+                .map_err(|e| {
+                    Status::invalid_argument(format!(
+                        "deserialize commitment for {}: {e:?}",
+                        c.participant_index
+                    ))
+                })?;
+            commitments.insert(id, parsed);
+        }
+
+        // Build SigningPackage and compute our round-2 share.
+        let signing_package = sign::build_signing_package(
+            commitments.clone(),
+            &round_row.sighash_to_sign,
+        );
+        let my_share =
+            sign::run_round2(&signing_package, &my_nonces.nonces, &signing.key_package)
+                .map_err(|e| Status::internal(format!("round2 sign: {e:?}")))?;
+
+        // Drop nonces (single-use) and stash signing_package + my_share.
+        nonces_map.remove(&round_id);
+        drop(nonces_map);
+
+        self.round_crypto.lock().await.insert(
+            round_id,
+            RoundCryptoState {
+                signing_package,
+                my_share,
+            },
+        );
+
+        // Mark transcript as InProgress (post-commit lock).
+        {
+            let mut store = self.store.lock().await;
+            store.mark_in_progress(&round_id);
+        }
+
+        Ok(Response::new(SubmitRound1CommitmentsResponse {
+            accepted: true,
+            existing_round_id: None,
+        }))
     }
 
     async fn submit_round2_shares(
         &self,
-        _request: Request<SubmitRound2SharesRequest>,
+        request: Request<SubmitRound2SharesRequest>,
     ) -> Result<Response<SubmitRound2SharesResponse>, Status> {
-        Err(Status::unimplemented(
-            "SubmitRound2Shares lands in the round-runner integration commit",
-        ))
+        let req = request.into_inner();
+        let signing = self
+            .signing
+            .as_ref()
+            .ok_or_else(|| Status::failed_precondition("operator share not loaded"))?;
+
+        let round_id_bytes = req
+            .round_id
+            .as_ref()
+            .map(|r| r.bytes.clone())
+            .ok_or_else(|| Status::invalid_argument("round_id required"))?;
+        if round_id_bytes.len() != 32 {
+            return Err(Status::invalid_argument("round_id must be 32 bytes"));
+        }
+        let mut round_id = [0u8; 32];
+        round_id.copy_from_slice(&round_id_bytes);
+
+        let mut crypto_map = self.round_crypto.lock().await;
+        let crypto = crypto_map.remove(&round_id).ok_or_else(|| {
+            Status::failed_precondition("round-1 commitments not yet submitted for this round_id")
+        })?;
+        drop(crypto_map);
+
+        let my_share_bytes = crypto.my_share.serialize();
+
+        // Build the I4 attestation payload and sign it. The final
+        // aggregated signature isn't known to the operator yet (only the
+        // coordinator aggregates) — for the demo flow we attest over a
+        // payload that omits the final signature blob; the coordinator
+        // assembles the on-chain `complete_signing` ix using that
+        // attestation. This is a deviation from spec §I4 (which binds
+        // the signature blob into the payload) accepted for the M1.0
+        // local-stack demo, where the on-chain submission is driven by
+        // the CLI tool rather than the coordinator daemon.
+        let round_row = {
+            let store = self.store.lock().await;
+            store.lookup_by_round_id(&round_id)
+        };
+        let round_row = round_row
+            .ok_or_else(|| Status::failed_precondition("round not found in transcript store"))?;
+
+        let participating_bools = bitmask_to_bools(round_row.participating_bitmask);
+        let zero_blob = [0u8; 80];
+        let zero_dest = [0u8; 32];
+        let inputs = AttestationInputs {
+            signing_request_pda: &round_row.signing_request_pda,
+            vault: &self.vault,
+            tenant: &self.tenant,
+            derivation_path_hash: &round_row.derivation_path_hash,
+            sighash_kind: 0,
+            sighash_to_sign: &round_row.sighash_to_sign,
+            signature_format: 0,
+            attempt_index: round_row.attempt_index,
+            participating: &participating_bools,
+            round_id: &round_id,
+            is_rotation_drain: false,
+            destination_address_hash: &zero_dest,
+            signature_blob: &zero_blob[..0], // empty in M1 demo
+        };
+        let payload_hash = build_payload_hash(&inputs);
+        let attestation_sig =
+            ed25519_dalek::Signer::sign(&signing.identity, &payload_hash).to_bytes();
+
+        // Transition transcript to Terminal::Completed and cache the
+        // attestation for replay.
+        {
+            let mut store = self.store.lock().await;
+            store.transition_terminal(
+                &round_id,
+                Terminal::Completed,
+                Some(my_share_bytes.clone()),
+                Some(attestation_sig),
+            );
+        }
+
+        Ok(Response::new(SubmitRound2SharesResponse {
+            accepted: true,
+            my_share: Some(Round2Share {
+                participant_index: signing.participant_index as u32,
+                share_bytes: my_share_bytes,
+            }),
+            existing_round_id: None,
+            identifiable_abort_index: 0,
+        }))
     }
 }
 
@@ -191,4 +420,12 @@ fn sha256_of(bytes: &[u8]) -> [u8; 32] {
     let mut h = Sha256::new();
     h.update(bytes);
     h.finalize().into()
+}
+
+fn bitmask_to_bools(byte: u8) -> [bool; 7] {
+    let mut out = [false; 7];
+    for i in 0..7 {
+        out[i] = (byte & (1 << i)) != 0;
+    }
+    out
 }

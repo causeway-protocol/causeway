@@ -110,8 +110,13 @@ services:
       CAUSEWAY_OPERATOR_DB_URL: postgres://causeway:causeway_dev@postgres:5432/causeway_operator_0
       CAUSEWAY_OPERATOR_INDEX: "0"
       CAUSEWAY_OPERATOR_GRPC_BIND: "0.0.0.0:50051"
+      CAUSEWAY_OPERATOR_SHARE_PATH: /var/causeway/shares/operator-0.json
+      CAUSEWAY_OPERATOR_IDENTITY_PATH: /var/causeway/identities/operator-0.key
       CAUSEWAY_SOLANA_RPC_URL: http://solana-validator:8899
       RUST_LOG: info,causeway_operator=debug
+    volumes:
+      - ./bootstrap/shares:/var/causeway/shares:ro
+      - ./bootstrap/identities:/var/causeway/identities:ro
     ports:
       - "50051:50051"
 
@@ -122,8 +127,13 @@ services:
       CAUSEWAY_OPERATOR_DB_URL: postgres://causeway:causeway_dev@postgres:5432/causeway_operator_1
       CAUSEWAY_OPERATOR_INDEX: "1"
       CAUSEWAY_OPERATOR_GRPC_BIND: "0.0.0.0:50052"
+      CAUSEWAY_OPERATOR_SHARE_PATH: /var/causeway/shares/operator-1.json
+      CAUSEWAY_OPERATOR_IDENTITY_PATH: /var/causeway/identities/operator-1.key
       CAUSEWAY_SOLANA_RPC_URL: http://solana-validator:8899
       RUST_LOG: info,causeway_operator=debug
+    volumes:
+      - ./bootstrap/shares:/var/causeway/shares:ro
+      - ./bootstrap/identities:/var/causeway/identities:ro
     ports: ["50052:50052"]
 
   operator-2:
@@ -133,8 +143,13 @@ services:
       CAUSEWAY_OPERATOR_DB_URL: postgres://causeway:causeway_dev@postgres:5432/causeway_operator_2
       CAUSEWAY_OPERATOR_INDEX: "2"
       CAUSEWAY_OPERATOR_GRPC_BIND: "0.0.0.0:50053"
+      CAUSEWAY_OPERATOR_SHARE_PATH: /var/causeway/shares/operator-2.json
+      CAUSEWAY_OPERATOR_IDENTITY_PATH: /var/causeway/identities/operator-2.key
       CAUSEWAY_SOLANA_RPC_URL: http://solana-validator:8899
       RUST_LOG: info,causeway_operator=debug
+    volumes:
+      - ./bootstrap/shares:/var/causeway/shares:ro
+      - ./bootstrap/identities:/var/causeway/identities:ro
     ports: ["50053:50053"]
 
   operator-3:
@@ -144,8 +159,13 @@ services:
       CAUSEWAY_OPERATOR_DB_URL: postgres://causeway:causeway_dev@postgres:5432/causeway_operator_3
       CAUSEWAY_OPERATOR_INDEX: "3"
       CAUSEWAY_OPERATOR_GRPC_BIND: "0.0.0.0:50054"
+      CAUSEWAY_OPERATOR_SHARE_PATH: /var/causeway/shares/operator-3.json
+      CAUSEWAY_OPERATOR_IDENTITY_PATH: /var/causeway/identities/operator-3.key
       CAUSEWAY_SOLANA_RPC_URL: http://solana-validator:8899
       RUST_LOG: info,causeway_operator=debug
+    volumes:
+      - ./bootstrap/shares:/var/causeway/shares:ro
+      - ./bootstrap/identities:/var/causeway/identities:ro
     ports: ["50054:50054"]
 
   operator-4:
@@ -155,8 +175,13 @@ services:
       CAUSEWAY_OPERATOR_DB_URL: postgres://causeway:causeway_dev@postgres:5432/causeway_operator_4
       CAUSEWAY_OPERATOR_INDEX: "4"
       CAUSEWAY_OPERATOR_GRPC_BIND: "0.0.0.0:50055"
+      CAUSEWAY_OPERATOR_SHARE_PATH: /var/causeway/shares/operator-4.json
+      CAUSEWAY_OPERATOR_IDENTITY_PATH: /var/causeway/identities/operator-4.key
       CAUSEWAY_SOLANA_RPC_URL: http://solana-validator:8899
       RUST_LOG: info,causeway_operator=debug
+    volumes:
+      - ./bootstrap/shares:/var/causeway/shares:ro
+      - ./bootstrap/identities:/var/causeway/identities:ro
     ports: ["50055:50055"]
 
   operator-5:
@@ -166,8 +191,13 @@ services:
       CAUSEWAY_OPERATOR_DB_URL: postgres://causeway:causeway_dev@postgres:5432/causeway_operator_5
       CAUSEWAY_OPERATOR_INDEX: "5"
       CAUSEWAY_OPERATOR_GRPC_BIND: "0.0.0.0:50056"
+      CAUSEWAY_OPERATOR_SHARE_PATH: /var/causeway/shares/operator-5.json
+      CAUSEWAY_OPERATOR_IDENTITY_PATH: /var/causeway/identities/operator-5.key
       CAUSEWAY_SOLANA_RPC_URL: http://solana-validator:8899
       RUST_LOG: info,causeway_operator=debug
+    volumes:
+      - ./bootstrap/shares:/var/causeway/shares:ro
+      - ./bootstrap/identities:/var/causeway/identities:ro
     ports: ["50056:50056"]
 
   operator-6:
@@ -177,8 +207,13 @@ services:
       CAUSEWAY_OPERATOR_DB_URL: postgres://causeway:causeway_dev@postgres:5432/causeway_operator_6
       CAUSEWAY_OPERATOR_INDEX: "6"
       CAUSEWAY_OPERATOR_GRPC_BIND: "0.0.0.0:50057"
+      CAUSEWAY_OPERATOR_SHARE_PATH: /var/causeway/shares/operator-6.json
+      CAUSEWAY_OPERATOR_IDENTITY_PATH: /var/causeway/identities/operator-6.key
       CAUSEWAY_SOLANA_RPC_URL: http://solana-validator:8899
       RUST_LOG: info,causeway_operator=debug
+    volumes:
+      - ./bootstrap/shares:/var/causeway/shares:ro
+      - ./bootstrap/identities:/var/causeway/identities:ro
     ports: ["50057:50057"]
 
   # -----------------------------------------------------------------
@@ -202,11 +237,17 @@ services:
       - operator-6
     environment:
       CAUSEWAY_COORDINATOR_LABEL: a
+      CAUSEWAY_COORDINATOR_BIND: "0.0.0.0:50090"
       CAUSEWAY_SOLANA_RPC_URL: http://solana-validator:8899
       CAUSEWAY_SOLANA_WS_URL: ws://solana-validator:8900
       CAUSEWAY_OPERATOR_ENDPOINTS: "operator-0:50051,operator-1:50052,operator-2:50053,operator-3:50054,operator-4:50055,operator-5:50056,operator-6:50057"
       CAUSEWAY_BITCOIND_RPC: http://causeway:causeway_dev@bitcoind:48332
+      CAUSEWAY_PUBLIC_KEY_PACKAGE_PATH: /var/causeway/public-key-package.hex
       RUST_LOG: info,causeway_coordinator=debug
+    volumes:
+      - ./bootstrap/public-key-package.hex:/var/causeway/public-key-package.hex:ro
+    ports:
+      - "50090:50090"
 
   coordinator-b:
     image: causeway-coordinator:latest
@@ -220,11 +261,17 @@ services:
       - operator-6
     environment:
       CAUSEWAY_COORDINATOR_LABEL: b
+      CAUSEWAY_COORDINATOR_BIND: "0.0.0.0:50091"
       CAUSEWAY_SOLANA_RPC_URL: http://solana-validator:8899
       CAUSEWAY_SOLANA_WS_URL: ws://solana-validator:8900
       CAUSEWAY_OPERATOR_ENDPOINTS: "operator-0:50051,operator-1:50052,operator-2:50053,operator-3:50054,operator-4:50055,operator-5:50056,operator-6:50057"
       CAUSEWAY_BITCOIND_RPC: http://causeway:causeway_dev@bitcoind:48332
+      CAUSEWAY_PUBLIC_KEY_PACKAGE_PATH: /var/causeway/public-key-package.hex
       RUST_LOG: info,causeway_coordinator=debug
+    volumes:
+      - ./bootstrap/public-key-package.hex:/var/causeway/public-key-package.hex:ro
+    ports:
+      - "50091:50091"
 
   # -----------------------------------------------------------------
   # One-shot deployer: loads pre-built BPF artefacts into the

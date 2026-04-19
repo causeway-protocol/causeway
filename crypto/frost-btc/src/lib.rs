@@ -25,3 +25,5 @@ pub mod sighash;
 pub mod sign;
 pub mod transcript;
 pub mod tweak;
+
+pub use frost_secp256k1_tr as frost;

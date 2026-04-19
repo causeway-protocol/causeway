@@ -65,6 +65,32 @@ enum Cmd {
     },
     /// Tail SigningRequest lifecycle events from the Causeway program.
     Watch,
+    /// Run DKG + write per-operator share files + identities for the
+    /// 7-of-7 demo stack. Idempotent for identities (existing keys are
+    /// retained); shares are overwritten every run.
+    BootstrapOperators {
+        #[arg(long, default_value = "Btc")]
+        asset: String,
+        #[arg(long, default_value_t = 1)]
+        epoch: u32,
+        #[arg(long, default_value = "./bootstrap")]
+        output_dir: std::path::PathBuf,
+    },
+    /// Drive a signing round through the coordinator and print the
+    /// resulting BIP-340 signature. Requires the coordinator daemon to
+    /// be reachable at `--coordinator`.
+    CoordinateSign {
+        #[arg(long, default_value = "alice")]
+        path: String,
+        /// 7-bit bitmask, low bit = operator-0. Default 0b0011111 picks
+        /// operators 0..=4.
+        #[arg(long, default_value_t = 0b0011111u8)]
+        bitmask: u8,
+        #[arg(long)]
+        sighash: Option<String>,
+        #[arg(long, default_value = "localhost:50090")]
+        coordinator: String,
+    },
 }
 
 #[tokio::main]
@@ -135,6 +161,18 @@ async fn main() -> Result<()> {
         Cmd::Watch => {
             let rpc = solana_rpc::SolanaRpc::new(&cfg.solana_rpc_url);
             commands::watch::run(&rpc).await?;
+        }
+        Cmd::BootstrapOperators { asset, epoch, output_dir } => {
+            commands::bootstrap_operators::run(&asset, epoch, 5, 7, &output_dir)?;
+        }
+        Cmd::CoordinateSign { path, bitmask, sighash, coordinator } => {
+            commands::coordinate_sign::run(
+                &coordinator,
+                &path,
+                sighash.as_deref(),
+                bitmask,
+            )
+            .await?;
         }
     }
 

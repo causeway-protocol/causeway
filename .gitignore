@@ -41,6 +41,7 @@ operator-data/
 coordinator-data/
 dkg-output/
 cli/dkg-output/
+bootstrap/
 
 # Planning, design notes, scratch — never tracked
 docs/

@@ -33,9 +33,11 @@ WORKDIR /var/causeway
 
 COPY --from=build /build/coordinator/target/release/causeway-coordinator /usr/local/bin/causeway-coordinator
 
-# Coordinator doesn't expose any ports — it's a pure consumer of
-# Solana RPC + operator gRPC. The compose stack supplies operator
-# endpoints and the Causeway program ID via env.
+# Coordinator exposes a single control-plane gRPC port (50090 by
+# default; 50091 for the second instance) where the CLI submits
+# `RunSigningRound` requests. Operator endpoints + program ID come
+# from the compose env.
+EXPOSE 50090
 ENV RUST_LOG=info
 
 ENTRYPOINT ["/usr/local/bin/causeway-coordinator"]
