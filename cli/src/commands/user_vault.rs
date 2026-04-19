@@ -244,6 +244,11 @@ pub async fn initiate_send(
 
     // Persist the unsigned tx + sighash to bootstrap_dir for the
     // matching `complete-and-broadcast` step. Keyed on request_id.
+    //
+    // Mix in nanos-since-epoch so retrying the same `(utxo, dest,
+    // amount)` tuple produces a distinct request_id PDA — without
+    // this, Anchor's `init` constraint trips with
+    // "Address ... already in use" on every replay.
     let mut request_id = [0u8; 32];
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
@@ -251,6 +256,11 @@ pub async fn initiate_send(
     hasher.update(user.pubkey().as_ref());
     hasher.update(sighash);
     hasher.update(amount_sats.to_le_bytes());
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    hasher.update(nanos.to_le_bytes());
     request_id.copy_from_slice(&hasher.finalize());
 
     let pending_dir = bootstrap_dir.join("pending");
