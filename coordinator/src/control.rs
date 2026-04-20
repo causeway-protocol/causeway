@@ -59,24 +59,18 @@ impl CoordinatorControl for ControlService {
         request: Request<RunSigningRoundRequest>,
     ) -> Result<Response<RunSigningRoundResponse>, Status> {
         let req = request.into_inner();
-        if req.signing_request_pda.len() != 32 {
-            return Err(Status::invalid_argument("signing_request_pda must be 32 bytes"));
-        }
-        if req.sighash_to_sign.len() != 32 {
-            return Err(Status::invalid_argument("sighash_to_sign must be 32 bytes"));
-        }
-        if req.derivation_path_hash.len() != 32 {
-            return Err(Status::invalid_argument("derivation_path_hash must be 32 bytes"));
-        }
+        let pda = arr32(&req.signing_request_pda, "signing_request_pda")?;
+        let sighash = arr32(&req.sighash_to_sign, "sighash_to_sign")?;
+        let path_hash = arr32(&req.derivation_path_hash, "derivation_path_hash")?;
         if req.attempt_index > u8::MAX as u32 {
             return Err(Status::invalid_argument("attempt_index out of range"));
         }
-        let mut pda = [0u8; 32];
-        pda.copy_from_slice(&req.signing_request_pda);
-        let mut sighash = [0u8; 32];
-        sighash.copy_from_slice(&req.sighash_to_sign);
-        let mut path_hash = [0u8; 32];
-        path_hash.copy_from_slice(&req.derivation_path_hash);
+        let vault = arr32(&req.vault, "vault")?;
+        let dest_hash = if req.destination_address_hash.is_empty() {
+            [0u8; 32]
+        } else {
+            arr32(&req.destination_address_hash, "destination_address_hash")?
+        };
 
         let bitmask_byte = req.participating_bitmask as u8;
         let participating = bitmask_to_bools(bitmask_byte);
@@ -93,6 +87,10 @@ impl CoordinatorControl for ControlService {
             endpoints: &self.operator_endpoints,
             public_key_package: self.public_key_package.as_ref(),
             tenant_program_id: &self.tenant_program_id,
+            vault: &vault,
+            is_rotation_drain: req.is_rotation_drain,
+            destination_address_hash: &dest_hash,
+            signature_format: req.signature_format as u8,
         };
 
         let outcome = match orchestrator::run_signing_round(inputs).await {
@@ -116,9 +114,10 @@ impl CoordinatorControl for ControlService {
             attestations: outcome
                 .attestations
                 .into_iter()
-                .map(|(idx, sig)| OperatorAttestation {
-                    participant_index: idx as u32,
-                    ed25519_signature: sig.to_vec(),
+                .map(|entry| OperatorAttestation {
+                    participant_index: entry.participant_index as u32,
+                    ed25519_signature: entry.attestation_signature.to_vec(),
+                    identity_pubkey: entry.identity_pubkey.to_vec(),
                 })
                 .collect(),
             error_message: String::new(),
@@ -132,4 +131,16 @@ fn bitmask_to_bools(byte: u8) -> [bool; 7] {
         out[i] = (byte & (1 << i)) != 0;
     }
     out
+}
+
+fn arr32(bytes: &[u8], field: &str) -> Result<[u8; 32], Status> {
+    if bytes.len() != 32 {
+        return Err(Status::invalid_argument(format!(
+            "{field} must be 32 bytes (got {})",
+            bytes.len()
+        )));
+    }
+    let mut out = [0u8; 32];
+    out.copy_from_slice(bytes);
+    Ok(out)
 }

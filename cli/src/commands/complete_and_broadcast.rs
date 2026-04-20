@@ -17,9 +17,19 @@ use bitcoin::consensus::encode::{deserialize as btc_deserialize, serialize_hex};
 use bitcoin::{Transaction, Witness};
 use causeway_frost_btc::frost;
 use causeway_frost_btc::frost::keys::Tweak;
+use solana_client::rpc_client::RpcClient;
+use solana_sdk::commitment_config::CommitmentConfig;
+use solana_sdk::pubkey::Pubkey;
+use solana_sdk::signer::Signer;
 
 use crate::bitcoind::BitcoindClient;
 use crate::commands::user_vault::PendingRequest;
+use crate::solana_tx::{
+    build_complete_signing_ix, build_ed25519_verify_ix, causeway_program_id,
+    compute_payload_hash, compute_round_id, find_signing_request, find_tenant_authority,
+    find_vault, load_keypair_from_file, submit_tx, tenant_demo_program_id,
+    CompleteSigningArgs, SignatureFormatBorsh,
+};
 
 pub mod proto {
     tonic::include_proto!("causeway.coordinator.v1");
@@ -33,6 +43,8 @@ pub async fn run(
     bootstrap_dir: &Path,
     bitcoind: &BitcoindClient,
     coordinator_url: &str,
+    rpc_url: &str,
+    payer_path: &Path,
     request_id_hex: &str,
     bitmask: u8,
     user_pubkey_bs58: &str,
@@ -86,16 +98,30 @@ pub async fn run(
         a.copy_from_slice(&out);
         a
     };
-    // PDA used in the round_id metadata. We pass the *signing_request*
-    // PDA the on-chain `request_signing` created — so the coordinator
-    // round_id matches the one the on-chain request will consume.
-    // Recover that PDA from request_id + vault + tenant_authority.
-    // For demo B we just use a deterministic placeholder; the round_id
-    // doesn't affect signature validity.
-    let mut pda_hasher = Sha256::new();
-    pda_hasher.update(b"causeway-pending-pda:");
-    pda_hasher.update(request_id_hex.as_bytes());
-    let pda = pda_hasher.finalize().to_vec();
+    // Derive the on-chain Solana PDAs we'll bind into the I4 payload
+    // and the `complete_signing` instruction. The signing_request PDA
+    // is the same one the tenant program created during initiate-send,
+    // so the round_id we hand operators matches the on-chain ix's
+    // expected round_id.
+    let causeway_id = causeway_program_id()?;
+    let tenant_id = tenant_demo_program_id()?;
+    let request_id_bytes = hex::decode(request_id_hex).context("decode request_id hex")?;
+    if request_id_bytes.len() != 32 {
+        return Err(anyhow!("request_id must be 32 bytes"));
+    }
+    let mut request_id = [0u8; 32];
+    request_id.copy_from_slice(&request_id_bytes);
+    let (vault_pda, _) = find_vault(&causeway_id, /* AssetId::Btc */ 0, /* epoch */ 1);
+    let (tenant_authority, _) =
+        find_tenant_authority(&tenant_id, /* AssetId::Btc */ 0, &path_hash);
+    let (signing_request_pda, _) = find_signing_request(
+        &causeway_id,
+        &vault_pda,
+        &tenant_authority,
+        &path_hash,
+        &request_id,
+    );
+    let pda = signing_request_pda.to_bytes().to_vec();
 
     let url = if coordinator_url.starts_with("http") {
         coordinator_url.to_string()
@@ -107,7 +133,7 @@ pub async fn run(
         .with_context(|| format!("connect coordinator at {url}"))?;
 
     let req = RunSigningRoundRequest {
-        signing_request_pda: pda,
+        signing_request_pda: pda.clone(),
         sighash_to_sign: sighash_bytes.clone(),
         derivation_path_canonical: path_canonical.clone(),
         derivation_path_hash: path_hash.to_vec(),
@@ -115,6 +141,10 @@ pub async fn run(
         participating_bitmask: bitmask as u32,
         asset: "Btc".into(),
         sighash_kind: 0,
+        vault: vault_pda.to_bytes().to_vec(),
+        is_rotation_drain: false,
+        destination_address_hash: vec![0u8; 32],
+        signature_format: 0,
     };
     println!();
     println!("  {} driving 5-of-7 FROST signing round via {}", ui::dim("→"), url);
@@ -152,6 +182,132 @@ pub async fn run(
     verify_under_tweaked(bootstrap_dir, &user_bytes, &sig, &sighash_arr)?;
     ui::ok("signature verifies under per-user tweaked Taproot output key");
 
+    // ---- Phase: submit complete_signing on Solana --------------------
+    //
+    // Builds:
+    //   ix_n-5..ix_n-1 = 5 Ed25519Program verify ixs, ascending operator
+    //                    index, message = canonical I4 payload_hash.
+    //   ix_n           = causeway::complete_signing(args)
+    //
+    // The on-chain handler walks the instructions sysvar at positions
+    // n-k_sig..n-1 and binds each Ed25519 sig's pubkey to
+    // vault.operator_set[selected[j]].
+    println!();
+    println!("  {} submitting complete_signing on Solana...", ui::dim("→"));
+
+    let participating = bitmask_to_bools(bitmask);
+    let mut signature_blob = [0u8; 80];
+    signature_blob[..64].copy_from_slice(&sig);
+    let signature_len = 64u8;
+
+    // Reconstruct the canonical I4 payload_hash that operators signed
+    // and bake it into each Ed25519 message. Must match the on-chain
+    // recomputation byte-for-byte.
+    let mut tenant_bytes = [0u8; 32];
+    tenant_bytes.copy_from_slice(&tenant_id.to_bytes());
+    let mut request_pda_arr = [0u8; 32];
+    request_pda_arr.copy_from_slice(&pda);
+    let round_id_arr = compute_round_id(
+        &request_pda_arr,
+        0, // attempt_index
+        &participating,
+        &sighash_arr,
+        &path_hash,
+    );
+    let payload_hash = compute_payload_hash(
+        &request_pda_arr,
+        &vault_pda.to_bytes(),
+        &tenant_bytes,
+        &path_hash,
+        0,             // sighash_kind: BtcTaprootKeySpend
+        &sighash_arr,
+        0,             // signature_format: Schnorr64
+        0,             // attempt_index
+        &participating,
+        &round_id_arr,
+        false,         // is_rotation_drain
+        &[0u8; 32],    // destination_address_hash
+        &signature_blob[..signature_len as usize],
+    );
+    ui::step("I4 payload_hash:", &ui::dim(&hex::encode(payload_hash)));
+
+    // Sort attestations by participant_index ascending so the on-chain
+    // walk sees them in the same order operator_set[selected[..]] is
+    // walked.
+    let mut sorted = resp.attestations.clone();
+    sorted.sort_by_key(|a| a.participant_index);
+
+    // Build operator_attestations array indexed by 0..=6 (the
+    // participating_operators bitmask layout). Non-participating slots
+    // stay None.
+    let mut attestations_arr: [Option<[u8; 64]>; 7] = [None; 7];
+    let mut ed25519_ixs = Vec::with_capacity(5);
+    for entry in &sorted {
+        // Operator index in the [0..=6] bitmask space is participant
+        // index - 1 (FROST identifiers are 1-based).
+        let op_idx = entry.participant_index.saturating_sub(1) as usize;
+        if op_idx >= 7 {
+            return Err(anyhow!(
+                "operator participant_index {} out of range",
+                entry.participant_index
+            ));
+        }
+        if entry.ed25519_signature.len() != 64 {
+            return Err(anyhow!("attestation length != 64"));
+        }
+        if entry.identity_pubkey.len() != 32 {
+            return Err(anyhow!("identity_pubkey length != 32"));
+        }
+        let mut sig_arr = [0u8; 64];
+        sig_arr.copy_from_slice(&entry.ed25519_signature);
+        let mut pk_arr = [0u8; 32];
+        pk_arr.copy_from_slice(&entry.identity_pubkey);
+        attestations_arr[op_idx] = Some(sig_arr);
+        ed25519_ixs.push(build_ed25519_verify_ix(&pk_arr, &sig_arr, &payload_hash));
+    }
+    if ed25519_ixs.len() != 5 {
+        return Err(anyhow!(
+            "expected 5 attestations for 5-of-7, got {}",
+            ed25519_ixs.len()
+        ));
+    }
+
+    let cs_args = CompleteSigningArgs {
+        participating_operators: participating,
+        attempt_index: 0,
+        round_id: round_id_arr,
+        signature_format: SignatureFormatBorsh::BtcSchnorr64,
+        signature_blob,
+        signature_len,
+        operator_attestations: attestations_arr,
+    };
+    let cs_ix = build_complete_signing_ix(
+        &causeway_id,
+        &Pubkey::new_from_array(request_pda_arr),
+        &vault_pda,
+        &cs_args,
+    );
+
+    // Stitch together: 5 Ed25519 ixs followed by complete_signing.
+    let mut all_ixs = ed25519_ixs;
+    all_ixs.push(cs_ix);
+
+    let payer = load_keypair_from_file(payer_path)?;
+    let blocking_rpc =
+        RpcClient::new_with_commitment(rpc_url.to_string(), CommitmentConfig::confirmed());
+    let cs_sig = submit_tx(&blocking_rpc, &payer, &all_ixs, &[])?;
+    let cs_sig_str = cs_sig.to_string();
+    ui::ok(&format!(
+        "{} {}",
+        ui::bold("complete_signing accepted"),
+        ui::dim("(Solana audit trail closed)")
+    ));
+    ui::step("signature:", &ui::green(&cs_sig_str));
+    ui::step(
+        "explorer:",
+        &ui::dim(&ui::solana_tx_link(&cs_sig_str, rpc_url)),
+    );
+
     // Stuff the witness and broadcast.
     let unsigned_bytes = hex::decode(&pending.unsigned_tx_hex).context("decode unsigned tx hex")?;
     let mut tx: Transaction =
@@ -171,6 +327,14 @@ pub async fn run(
     ui::step("explorer:", &ui::dim(&ui::btc_tx_link(&txid, "testnet4")));
     println!();
     Ok(())
+}
+
+fn bitmask_to_bools(byte: u8) -> [bool; 7] {
+    let mut out = [false; 7];
+    for i in 0..7 {
+        out[i] = (byte & (1 << i)) != 0;
+    }
+    out
 }
 
 fn verify_under_tweaked(

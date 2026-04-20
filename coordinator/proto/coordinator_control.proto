@@ -17,11 +17,20 @@ message RunSigningRoundRequest {
   uint32 participating_bitmask = 6;    // low 7 bits set per M1 5-of-7
   string asset = 7;                    // "Btc" | "Eth" | "ZecT"
   uint32 sighash_kind = 8;
+  // Vault PDA (32 bytes). Required for the I4 attestation payload.
+  bytes vault = 9;
+  // Whether this is a `begin_rotation` drain spend.
+  bool is_rotation_drain = 10;
+  // Destination commitment hash for rotation; zeros otherwise.
+  bytes destination_address_hash = 11;
+  // 0 = BIP-340 Schnorr Taproot key-spend.
+  uint32 signature_format = 12;
 }
 
 message OperatorAttestation {
   uint32 participant_index = 1;
-  bytes ed25519_signature = 2; // 64 bytes
+  bytes ed25519_signature = 2;  // 64 bytes
+  bytes identity_pubkey = 3;    // 32 bytes — operator's identity verifying key
 }
 
 message RunSigningRoundResponse {

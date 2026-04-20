@@ -15,8 +15,16 @@ use solana_sdk::instruction::{AccountMeta, Instruction};
 use solana_sdk::pubkey::Pubkey;
 use solana_sdk::signature::{Keypair, Signature};
 use solana_sdk::signer::Signer;
+use solana_sdk::sysvar;
 use solana_sdk::system_program;
 use solana_sdk::transaction::Transaction;
+
+/// Solana built-in Ed25519 signature verification program.
+pub fn ed25519_program_id() -> Pubkey {
+    "Ed25519SigVerify111111111111111111111111111"
+        .parse::<Pubkey>()
+        .expect("hardcoded program id parses")
+}
 
 /// Causeway program ID (committed in `programs/causeway/keypair.json`).
 pub const CAUSEWAY_PROGRAM_ID_BS58: &str = "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi";
@@ -229,6 +237,166 @@ pub fn build_initiate_btc_send_ix(
             AccountMeta::new(*user, true),
             AccountMeta::new_readonly(*causeway_program_id, false),
             AccountMeta::new_readonly(system_program::id(), false),
+        ],
+        data,
+    }
+}
+
+/// Build one Ed25519Program verification instruction. Layout matches
+/// the Solana runtime's expectations and the on-chain
+/// `parse_ed25519_instruction` (16-byte header+offsets, then pubkey,
+/// signature, message). The CLI emits k_sig of these immediately
+/// before `complete_signing`.
+pub fn build_ed25519_verify_ix(
+    pubkey: &[u8; 32],
+    signature: &[u8; 64],
+    message: &[u8],
+) -> Instruction {
+    const SAME_INSTRUCTION: u16 = u16::MAX;
+    const HEADER_LEN: usize = 2;
+    const OFFSETS_LEN: usize = 14;
+    const PUBKEY_LEN: usize = 32;
+    const SIGNATURE_LEN: usize = 64;
+
+    let mut data =
+        Vec::with_capacity(HEADER_LEN + OFFSETS_LEN + PUBKEY_LEN + SIGNATURE_LEN + message.len());
+    data.push(1);
+    data.push(0);
+
+    let pubkey_offset = (HEADER_LEN + OFFSETS_LEN) as u16;
+    let signature_offset = pubkey_offset + PUBKEY_LEN as u16;
+    let message_offset = signature_offset + SIGNATURE_LEN as u16;
+    data.extend_from_slice(&signature_offset.to_le_bytes());
+    data.extend_from_slice(&SAME_INSTRUCTION.to_le_bytes());
+    data.extend_from_slice(&pubkey_offset.to_le_bytes());
+    data.extend_from_slice(&SAME_INSTRUCTION.to_le_bytes());
+    data.extend_from_slice(&message_offset.to_le_bytes());
+    data.extend_from_slice(&(message.len() as u16).to_le_bytes());
+    data.extend_from_slice(&SAME_INSTRUCTION.to_le_bytes());
+
+    data.extend_from_slice(pubkey);
+    data.extend_from_slice(signature);
+    data.extend_from_slice(message);
+
+    Instruction {
+        program_id: ed25519_program_id(),
+        accounts: vec![],
+        data,
+    }
+}
+
+/// Compute canonical I4 payload_hash. Mirrors
+/// `causeway::derivation_path::compute_payload_hash` byte-for-byte;
+/// callers use it both for cross-checking the operator's attestations
+/// and for sanity-asserting the value the on-chain program will derive.
+pub fn compute_payload_hash(
+    signing_request_pda: &[u8; 32],
+    vault: &[u8; 32],
+    tenant: &[u8; 32],
+    derivation_path_hash: &[u8; 32],
+    sighash_kind: u8,
+    sighash_to_sign: &[u8; 32],
+    signature_format: u8,
+    attempt_index: u8,
+    participating: &[bool; 7],
+    round_id: &[u8; 32],
+    is_rotation_drain: bool,
+    destination_address_hash: &[u8; 32],
+    signature_blob: &[u8],
+) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(b"causeway:complete:v1");
+    hasher.update(signing_request_pda);
+    hasher.update(vault);
+    hasher.update(tenant);
+    hasher.update(derivation_path_hash);
+    hasher.update([sighash_kind]);
+    hasher.update(sighash_to_sign);
+    hasher.update([signature_format]);
+    hasher.update([attempt_index]);
+    hasher.update([participating_byte(participating)]);
+    hasher.update(round_id);
+    hasher.update([is_rotation_drain as u8]);
+    hasher.update(destination_address_hash);
+    hasher.update(signature_blob);
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&hasher.finalize());
+    out
+}
+
+/// Canonical round_id formula. Matches
+/// `causeway::derivation_path::compute_round_id`.
+pub fn compute_round_id(
+    signing_request_pda: &[u8; 32],
+    attempt_index: u8,
+    participating: &[bool; 7],
+    sighash_to_sign: &[u8; 32],
+    derivation_path_hash: &[u8; 32],
+) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(b"causeway:round:v1");
+    hasher.update(signing_request_pda);
+    hasher.update([attempt_index]);
+    hasher.update([participating_byte(participating)]);
+    hasher.update(sighash_to_sign);
+    hasher.update(derivation_path_hash);
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&hasher.finalize());
+    out
+}
+
+pub fn participating_byte(bits: &[bool; 7]) -> u8 {
+    let mut byte = 0u8;
+    for (i, &b) in bits.iter().enumerate() {
+        if b {
+            byte |= 1 << i;
+        }
+    }
+    byte
+}
+
+#[derive(Debug, Clone, BorshSerialize)]
+#[borsh(use_discriminant = true)]
+#[repr(u8)]
+pub enum SignatureFormatBorsh {
+    BtcSchnorr64 = 0,
+    EthEcdsa65 = 1,
+    ZecTSchnorr64 = 2,
+}
+
+#[derive(Debug, Clone, BorshSerialize)]
+pub struct CompleteSigningArgs {
+    pub participating_operators: [bool; 7],
+    pub attempt_index: u8,
+    pub round_id: [u8; 32],
+    pub signature_format: SignatureFormatBorsh,
+    pub signature_blob: [u8; 80],
+    pub signature_len: u8,
+    /// One slot per operator (0..=6); `None` for non-participating.
+    /// Borsh encodes Option<[u8;64]> as a tag byte + value if present.
+    pub operator_attestations: [Option<[u8; 64]>; 7],
+}
+
+/// Build the on-chain `complete_signing` Anchor instruction. Caller
+/// MUST place exactly `k_sig` Ed25519 verification instructions
+/// immediately preceding it in the transaction; the on-chain handler
+/// walks positions n-k_sig..n-1 of the instructions sysvar to find
+/// them.
+pub fn build_complete_signing_ix(
+    causeway_program_id: &Pubkey,
+    signing_request_pda: &Pubkey,
+    vault_pda: &Pubkey,
+    args: &CompleteSigningArgs,
+) -> Instruction {
+    let mut data = Vec::with_capacity(8 + 1 + 1 + 32 + 1 + 80 + 1 + 7 * 65);
+    data.extend_from_slice(&anchor_ix_discriminator("complete_signing"));
+    args.serialize(&mut data).expect("borsh serialize");
+    Instruction {
+        program_id: *causeway_program_id,
+        accounts: vec![
+            AccountMeta::new(*signing_request_pda, false),
+            AccountMeta::new_readonly(*vault_pda, false),
+            AccountMeta::new_readonly(sysvar::instructions::id(), false),
         ],
         data,
     }

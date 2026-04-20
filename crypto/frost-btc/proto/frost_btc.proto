@@ -96,8 +96,37 @@ message SubmitRound2SharesResponse {
   bytes operator_identity_pubkey = 6;
 }
 
+// Post-aggregation attestation request. The coordinator collects round-2
+// shares and aggregates into the final 64-byte BIP-340 sig, then asks
+// each operator to attest to the I4 payload binding that exact sig.
+message SignAttestationRequest {
+  RoundId round_id = 1;
+  bytes signing_request_pda = 2;       // 32 bytes; same as round
+  bytes vault = 3;                     // 32 bytes
+  bytes tenant = 4;                    // 32 bytes
+  bytes derivation_path_hash = 5;      // 32 bytes
+  uint32 sighash_kind = 6;
+  bytes sighash_to_sign = 7;           // 32 bytes
+  uint32 signature_format = 8;         // 0 = BIP-340 Schnorr, key-spend Taproot
+  uint32 attempt_index = 9;
+  uint32 participating_bitmask = 10;
+  bool is_rotation_drain = 11;
+  bytes destination_address_hash = 12; // 32 bytes; zeros when no rotation
+  bytes signature_blob = 13;           // up to 80 bytes; signature_len carries the active prefix
+  uint32 signature_len = 14;
+}
+
+message SignAttestationResponse {
+  bool accepted = 1;
+  uint32 participant_index = 2;
+  bytes operator_identity_pubkey = 3;  // 32 bytes ed25519 verifying key
+  bytes attestation_signature = 4;     // 64 bytes; ed25519 over the I4 payload hash
+  string error_message = 5;
+}
+
 service OperatorSigning {
   rpc BeginSigningRound(BeginSigningRoundRequest) returns (BeginSigningRoundResponse);
   rpc SubmitRound1Commitments(SubmitRound1CommitmentsRequest) returns (SubmitRound1CommitmentsResponse);
   rpc SubmitRound2Shares(SubmitRound2SharesRequest) returns (SubmitRound2SharesResponse);
+  rpc SignAttestation(SignAttestationRequest) returns (SignAttestationResponse);
 }

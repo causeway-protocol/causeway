@@ -263,6 +263,10 @@ async fn drive_signing_round(
             participating_bitmask: bitmask as u32,
             asset: "Btc".into(),
             sighash_kind: 0,
+            vault: vec![0u8; 32],
+            is_rotation_drain: false,
+            destination_address_hash: vec![0u8; 32],
+            signature_format: 0,
         })
         .await?
         .into_inner();

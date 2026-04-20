@@ -29,18 +29,26 @@ use crate::dispatch::{self, proto, DispatchPayload};
 use crate::operator_client::{classify_response, DispatchOutcome};
 use proto::operator_signing_client::OperatorSigningClient;
 use proto::{
-    Round1Commitment, Round2Share, RoundId, SubmitRound1CommitmentsRequest,
-    SubmitRound2SharesRequest,
+    Round1Commitment, Round2Share, RoundId, SignAttestationRequest,
+    SubmitRound1CommitmentsRequest, SubmitRound2SharesRequest,
 };
+
+/// One operator's attestation contribution post-aggregation.
+pub struct AttestationEntry {
+    pub participant_index: u16,
+    pub identity_pubkey: [u8; 32],
+    pub attestation_signature: [u8; 64],
+}
 
 /// Output of a successful signing round.
 pub struct SigningOutcome {
     pub round_id: [u8; 32],
     /// 64-byte BIP-340 Schnorr signature.
     pub final_signature: [u8; 64],
-    /// (participant_index, 64-byte attestation) per operator who
-    /// completed the round.
-    pub attestations: Vec<(u16, [u8; 64])>,
+    /// One entry per operator that successfully signed the I4 payload
+    /// after aggregation. The CLI feeds these into the on-chain
+    /// `complete_signing` Ed25519 sysvar walk.
+    pub attestations: Vec<AttestationEntry>,
 }
 
 /// Inputs to the orchestrator. The participating bitmask + endpoints
@@ -62,6 +70,17 @@ pub struct OrchestratorInputs<'a> {
     /// applied to the PublicKeyPackage before aggregation. Must match
     /// what the operators receive in `BeginSigningRoundRequest`.
     pub tenant_program_id: &'a [u8; 32],
+    /// Vault PDA — carried into the I4 attestation payload so each
+    /// operator's signature binds to the on-chain vault account.
+    pub vault: &'a [u8; 32],
+    /// Whether this is a `begin_rotation` drain spend; toggles the
+    /// is_rotation_drain bit in the I4 payload. Always false for the
+    /// per-user demo.
+    pub is_rotation_drain: bool,
+    /// Destination address commitment for rotation; zeros otherwise.
+    pub destination_address_hash: &'a [u8; 32],
+    /// Signature format byte (0 = BIP-340 Schnorr Taproot key-spend).
+    pub signature_format: u8,
 }
 
 pub async fn run_signing_round(inputs: OrchestratorInputs<'_>) -> Result<SigningOutcome> {
@@ -190,10 +209,11 @@ pub async fn run_signing_round(inputs: OrchestratorInputs<'_>) -> Result<Signing
         }
     }
 
-    // Phase 3: SubmitRound2Shares — fetch each operator's round-2 share
-    // and aggregate into the final signature.
+    // Phase 3: SubmitRound2Shares — fetch each operator's round-2 share.
+    // Their inline attestations are over the *empty* signature blob
+    // (computed before aggregation); we discard them and request fresh
+    // I4-correct attestations after aggregation in phase 5.
     let mut shares: BTreeMap<frost::Identifier, frost::round2::SignatureShare> = BTreeMap::new();
-    let mut attestations: Vec<(u16, [u8; 64])> = Vec::new();
     for (idx, client) in clients.iter_mut() {
         let resp = client
             .submit_round2_shares(SubmitRound2SharesRequest {
@@ -219,12 +239,6 @@ pub async fn run_signing_round(inputs: OrchestratorInputs<'_>) -> Result<Signing
         let parsed = frost::round2::SignatureShare::deserialize(&share_msg.share_bytes)
             .with_context(|| format!("deserialize share from operator {idx}"))?;
         shares.insert(id, parsed);
-
-        if resp.operator_attestation.len() == 64 {
-            let mut sig = [0u8; 64];
-            sig.copy_from_slice(&resp.operator_attestation);
-            attestations.push((*idx, sig));
-        }
     }
     if shares.len() != need {
         return Err(anyhow!(
@@ -272,11 +286,85 @@ pub async fn run_signing_round(inputs: OrchestratorInputs<'_>) -> Result<Signing
     let mut final_signature = [0u8; 64];
     final_signature.copy_from_slice(&sig_bytes);
 
+    // Phase 5: SignAttestation — operators sign the I4 payload binding
+    // the *real* aggregated signature blob. The on-chain
+    // `complete_signing` Ed25519 sysvar walk verifies these per-operator
+    // sigs, so they MUST cover the bytes complete_signing will see.
+    let bitmask_byte = participating_byte(inputs.participating);
+    // Pack the 64-byte signature into the 80-byte `signature_blob`
+    // slot. signature_len records the active prefix.
+    let mut signature_blob = [0u8; 80];
+    signature_blob[..64].copy_from_slice(&final_signature);
+    let signature_len = 64u32;
+
+    let mut attestations: Vec<AttestationEntry> = Vec::new();
+    for (idx, client) in clients.iter_mut() {
+        let resp = client
+            .sign_attestation(SignAttestationRequest {
+                round_id: Some(RoundId {
+                    bytes: round_id.to_vec(),
+                }),
+                signing_request_pda: inputs.signing_request_pda.to_vec(),
+                vault: inputs.vault.to_vec(),
+                tenant: inputs.tenant_program_id.to_vec(),
+                derivation_path_hash: inputs.derivation_path_hash.to_vec(),
+                sighash_kind: inputs.sighash_kind as u32,
+                sighash_to_sign: inputs.sighash_to_sign.to_vec(),
+                signature_format: inputs.signature_format as u32,
+                attempt_index: inputs.attempt_index as u32,
+                participating_bitmask: bitmask_byte as u32,
+                is_rotation_drain: inputs.is_rotation_drain,
+                destination_address_hash: inputs.destination_address_hash.to_vec(),
+                signature_blob: signature_blob.to_vec(),
+                signature_len,
+            })
+            .await
+            .with_context(|| format!("sign_attestation on operator {idx}"))?
+            .into_inner();
+        if !resp.accepted {
+            return Err(anyhow!(
+                "operator {idx} rejected sign_attestation: {}",
+                resp.error_message
+            ));
+        }
+        if resp.attestation_signature.len() != 64 {
+            return Err(anyhow!(
+                "operator {idx} attestation length {} != 64",
+                resp.attestation_signature.len()
+            ));
+        }
+        if resp.operator_identity_pubkey.len() != 32 {
+            return Err(anyhow!(
+                "operator {idx} identity pubkey length {} != 32",
+                resp.operator_identity_pubkey.len()
+            ));
+        }
+        let mut sig = [0u8; 64];
+        sig.copy_from_slice(&resp.attestation_signature);
+        let mut pk = [0u8; 32];
+        pk.copy_from_slice(&resp.operator_identity_pubkey);
+        attestations.push(AttestationEntry {
+            participant_index: *idx,
+            identity_pubkey: pk,
+            attestation_signature: sig,
+        });
+    }
+
     Ok(SigningOutcome {
         round_id,
         final_signature,
         attestations,
     })
+}
+
+fn participating_byte(bits: &[bool; 7]) -> u8 {
+    let mut byte = 0u8;
+    for (i, &b) in bits.iter().enumerate() {
+        if b {
+            byte |= 1 << i;
+        }
+    }
+    byte
 }
 
 /// Recover the 1-based participant index from a FROST `Identifier`'s

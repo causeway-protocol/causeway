@@ -156,7 +156,8 @@ enum Cmd {
         spoof_path_pubkey: Option<String>,
     },
     /// Finish a pending request from `initiate-send`: drive FROST,
-    /// stuff witness, broadcast via bitcoind.
+    /// submit `complete_signing` on Solana, stuff witness, broadcast
+    /// via bitcoind.
     CompleteAndBroadcast {
         #[arg(long)]
         request_id: String,
@@ -168,6 +169,9 @@ enum Cmd {
         coordinator: String,
         #[arg(long, default_value = "./bootstrap")]
         bootstrap_dir: std::path::PathBuf,
+        /// Pays the on-chain `complete_signing` Solana fee.
+        #[arg(long, default_value = "./bootstrap/payer.json")]
+        payer: std::path::PathBuf,
     },
     /// Spend a UTXO at the vault address: build tx, get FROST signature
     /// from the coordinator, broadcast via bitcoind.
@@ -331,12 +335,15 @@ async fn main() -> Result<()> {
             bitmask,
             coordinator,
             bootstrap_dir,
+            payer,
         } => {
             let client = bitcoind::BitcoindClient::new(&cfg.bitcoind_rpc_url);
             commands::complete_and_broadcast::run(
                 &bootstrap_dir,
                 &client,
                 &coordinator,
+                &cfg.solana_rpc_url,
+                &payer,
                 &request_id,
                 bitmask,
                 &user_pubkey,

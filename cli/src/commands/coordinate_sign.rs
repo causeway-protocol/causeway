@@ -69,6 +69,13 @@ pub async fn run(
         participating_bitmask: bitmask_byte as u32,
         asset: "Btc".into(),
         sighash_kind: 0,
+        // The standalone `coordinate-sign` test path doesn't run the
+        // on-chain `complete_signing` — its attestations bind to a
+        // synthetic vault. Zero-fill so the proto field is present.
+        vault: vec![0u8; 32],
+        is_rotation_drain: false,
+        destination_address_hash: vec![0u8; 32],
+        signature_format: 0,
     };
 
     let sighash_for_verify = req.sighash_to_sign.clone();

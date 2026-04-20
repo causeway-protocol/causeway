@@ -26,8 +26,9 @@ pub mod proto {
 use proto::operator_signing_server::{OperatorSigning, OperatorSigningServer};
 use proto::{
     BeginSigningRoundOutcome, BeginSigningRoundRequest, BeginSigningRoundResponse,
-    Round1Commitment, Round2Share, RoundId as ProtoRoundId, SubmitRound1CommitmentsRequest,
-    SubmitRound1CommitmentsResponse, SubmitRound2SharesRequest, SubmitRound2SharesResponse,
+    Round1Commitment, Round2Share, RoundId as ProtoRoundId, SignAttestationRequest,
+    SignAttestationResponse, SubmitRound1CommitmentsRequest, SubmitRound1CommitmentsResponse,
+    SubmitRound2SharesRequest, SubmitRound2SharesResponse,
 };
 
 use crate::attestation::{build_payload_hash, AttestationInputs};
@@ -454,6 +455,83 @@ impl OperatorSigning for OperatorService {
             operator_identity_pubkey: identity_pubkey,
         }))
     }
+
+    async fn sign_attestation(
+        &self,
+        request: Request<SignAttestationRequest>,
+    ) -> Result<Response<SignAttestationResponse>, Status> {
+        let req = request.into_inner();
+        let signing = self
+            .signing
+            .as_ref()
+            .ok_or_else(|| Status::failed_precondition("operator share not loaded"))?;
+
+        // Validate fixed-length fields.
+        let round_id_bytes = req
+            .round_id
+            .as_ref()
+            .map(|r| r.bytes.clone())
+            .ok_or_else(|| Status::invalid_argument("round_id required"))?;
+        let pda = arr32(&req.signing_request_pda, "signing_request_pda")?;
+        let vault = arr32(&req.vault, "vault")?;
+        let tenant = arr32(&req.tenant, "tenant")?;
+        let path_hash = arr32(&req.derivation_path_hash, "derivation_path_hash")?;
+        let sighash = arr32(&req.sighash_to_sign, "sighash_to_sign")?;
+        let dest_hash = arr32(&req.destination_address_hash, "destination_address_hash")?;
+        let round_id = arr32(&round_id_bytes, "round_id")?;
+        if req.signature_blob.len() > 80 {
+            return Err(Status::invalid_argument("signature_blob > 80 bytes"));
+        }
+        if req.signature_len as usize > req.signature_blob.len() {
+            return Err(Status::invalid_argument(
+                "signature_len exceeds signature_blob length",
+            ));
+        }
+        let active_blob = &req.signature_blob[..req.signature_len as usize];
+        let participating = bitmask_to_bools(req.participating_bitmask as u8);
+
+        let inputs = AttestationInputs {
+            signing_request_pda: &pda,
+            vault: &vault,
+            tenant: &tenant,
+            derivation_path_hash: &path_hash,
+            sighash_kind: req.sighash_kind as u8,
+            sighash_to_sign: &sighash,
+            signature_format: req.signature_format as u8,
+            attempt_index: req.attempt_index as u8,
+            participating: &participating,
+            round_id: &round_id,
+            is_rotation_drain: req.is_rotation_drain,
+            destination_address_hash: &dest_hash,
+            signature_blob: active_blob,
+        };
+        let payload_hash = build_payload_hash(&inputs);
+        let attestation_sig =
+            ed25519_dalek::Signer::sign(&signing.identity, &payload_hash).to_bytes();
+        let identity_pubkey = ed25519_dalek::VerifyingKey::from(&signing.identity)
+            .to_bytes()
+            .to_vec();
+
+        Ok(Response::new(SignAttestationResponse {
+            accepted: true,
+            participant_index: signing.participant_index as u32,
+            operator_identity_pubkey: identity_pubkey,
+            attestation_signature: attestation_sig.to_vec(),
+            error_message: String::new(),
+        }))
+    }
+}
+
+fn arr32(bytes: &[u8], field: &str) -> Result<[u8; 32], Status> {
+    if bytes.len() != 32 {
+        return Err(Status::invalid_argument(format!(
+            "{field} must be 32 bytes (got {})",
+            bytes.len()
+        )));
+    }
+    let mut out = [0u8; 32];
+    out.copy_from_slice(bytes);
+    Ok(out)
 }
 
 fn sha256_of(bytes: &[u8]) -> [u8; 32] {
