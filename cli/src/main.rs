@@ -155,9 +155,26 @@ enum Cmd {
         #[arg(long)]
         spoof_path_pubkey: Option<String>,
     },
-    /// Finish a pending request from `initiate-send`: drive FROST,
-    /// submit `complete_signing` on Solana, stuff witness, broadcast
-    /// via bitcoind.
+    /// Drive FROST + submit `complete_signing` on Solana. Stops there:
+    /// the aggregated signature now lives in the SigningRequest
+    /// account on chain, and a separate `broadcast` invocation can
+    /// finalize the BTC tx.
+    Complete {
+        #[arg(long)]
+        request_id: String,
+        #[arg(long)]
+        user_pubkey: String,
+        #[arg(long, default_value_t = 0b0011111u8)]
+        bitmask: u8,
+        #[arg(long, default_value = "localhost:50090")]
+        coordinator: String,
+        #[arg(long, default_value = "./bootstrap")]
+        bootstrap_dir: std::path::PathBuf,
+        #[arg(long, default_value = "./bootstrap/payer.json")]
+        payer: std::path::PathBuf,
+    },
+    /// `complete` followed immediately by BTC broadcast — same flow,
+    /// shorter to type.
     CompleteAndBroadcast {
         #[arg(long)]
         request_id: String,
@@ -172,6 +189,17 @@ enum Cmd {
         /// Pays the on-chain `complete_signing` Solana fee.
         #[arg(long, default_value = "./bootstrap/payer.json")]
         payer: std::path::PathBuf,
+    },
+    /// Read the on-chain `SigningRequest` account, decode its
+    /// completed signature, assemble the BTC tx witness, broadcast.
+    /// Pure side-effect on top of the already-on-chain audit trail.
+    Broadcast {
+        #[arg(long)]
+        request_id: String,
+        #[arg(long)]
+        user_pubkey: String,
+        #[arg(long, default_value = "./bootstrap")]
+        bootstrap_dir: std::path::PathBuf,
     },
     /// Spend a UTXO at the vault address: build tx, get FROST signature
     /// from the coordinator, broadcast via bitcoind.
@@ -329,6 +357,28 @@ async fn main() -> Result<()> {
             )
             .await?;
         }
+        Cmd::Complete {
+            request_id,
+            user_pubkey,
+            bitmask,
+            coordinator,
+            bootstrap_dir,
+            payer,
+        } => {
+            let client = bitcoind::BitcoindClient::new(&cfg.bitcoind_rpc_url);
+            commands::complete_and_broadcast::run(
+                &bootstrap_dir,
+                &client,
+                &coordinator,
+                &cfg.solana_rpc_url,
+                &payer,
+                &request_id,
+                bitmask,
+                &user_pubkey,
+                false,
+            )
+            .await?;
+        }
         Cmd::CompleteAndBroadcast {
             request_id,
             user_pubkey,
@@ -346,6 +396,22 @@ async fn main() -> Result<()> {
                 &payer,
                 &request_id,
                 bitmask,
+                &user_pubkey,
+                true,
+            )
+            .await?;
+        }
+        Cmd::Broadcast {
+            request_id,
+            user_pubkey,
+            bootstrap_dir,
+        } => {
+            let client = bitcoind::BitcoindClient::new(&cfg.bitcoind_rpc_url);
+            commands::broadcast::run(
+                &bootstrap_dir,
+                &client,
+                &cfg.solana_rpc_url,
+                &request_id,
                 &user_pubkey,
             )
             .await?;

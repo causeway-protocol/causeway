@@ -2,6 +2,7 @@
 //! logic; `main.rs` matches on `Cmd` and dispatches.
 
 pub mod bootstrap_operators;
+pub mod broadcast;
 pub mod btc_spend;
 pub mod complete_and_broadcast;
 pub mod coordinate_sign;

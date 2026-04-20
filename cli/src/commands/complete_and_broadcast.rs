@@ -1,13 +1,18 @@
-//! `causeway-demo complete-and-broadcast` — finish a pending signing
-//! request: drive the FROST round through the coordinator, stuff the
-//! aggregated signature into the BTC tx witness, broadcast via
-//! bitcoind.
+//! Two complementary commands:
 //!
-//! Companion to `initiate-send`: the user submits the on-chain
-//! `initiate_btc_send` Solana tx (which creates the SigningRequest
-//! PDA), then runs this command to actually move BTC. In the
-//! autonomous-coordinator design this step is performed by the
-//! coordinator daemon; for demo B we keep it CLI-driven.
+//!   `causeway-demo complete` — drive the FROST round through the
+//!   coordinator, then submit `complete_signing` on Solana. Stops
+//!   there: the aggregated 64-byte signature now lives in the
+//!   `SigningRequest` account (`completed_signature`) and anyone
+//!   watching the chain can pick it up.
+//!
+//!   `causeway-demo complete-and-broadcast` — same as `complete`, but
+//!   also assembles the BTC tx witness and broadcasts via bitcoind.
+//!
+//! Splitting them mirrors how the spec frames the lifecycle: the
+//! Solana audit trail is the protocol's source of truth; the BTC
+//! broadcast is a side-effect anyone can perform once the chain holds
+//! a valid signature.
 
 use std::path::Path;
 use std::str::FromStr;
@@ -48,6 +53,7 @@ pub async fn run(
     request_id_hex: &str,
     bitmask: u8,
     user_pubkey_bs58: &str,
+    broadcast: bool,
 ) -> Result<()> {
     let pending_path = bootstrap_dir
         .join("pending")
@@ -307,6 +313,25 @@ pub async fn run(
         "explorer:",
         &ui::dim(&ui::solana_tx_link(&cs_sig_str, rpc_url)),
     );
+
+    if !broadcast {
+        println!();
+        ui::ok(&format!(
+            "{} {}",
+            ui::bold("done — signature now lives on Solana"),
+            ui::dim("(read SigningRequest.completed_signature)")
+        ));
+        ui::step("signing_request:", &ui::cyan(&Pubkey::new_from_array(request_pda_arr).to_string()));
+        println!();
+        println!(
+            "  {} run: {} {}",
+            ui::dim("next"),
+            ui::bold("causeway-demo broadcast"),
+            ui::dim(&format!("--request-id {} --user-pubkey {}", request_id_hex, user_pubkey_bs58)),
+        );
+        println!();
+        return Ok(());
+    }
 
     // Stuff the witness and broadcast.
     let unsigned_bytes = hex::decode(&pending.unsigned_tx_hex).context("decode unsigned tx hex")?;
