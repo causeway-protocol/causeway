@@ -372,9 +372,6 @@ pub struct CompleteSigningArgs {
     pub signature_format: SignatureFormatBorsh,
     pub signature_blob: [u8; 80],
     pub signature_len: u8,
-    /// One slot per operator (0..=6); `None` for non-participating.
-    /// Borsh encodes Option<[u8;64]> as a tag byte + value if present.
-    pub operator_attestations: [Option<[u8; 64]>; 7],
 }
 
 /// Build the on-chain `complete_signing` Anchor instruction. Caller

@@ -120,7 +120,6 @@ pub fn handler(
     signature_format: SignatureFormat,
     signature_blob: [u8; 80],
     signature_len: u8,
-    operator_attestations: [Option<[u8; 64]>; 7],
 ) -> Result<()> {
     // I2 — atomic status check. The dual-coordinator race is resolved here:
     // whichever transaction lands first flips Pending → Completed; the
@@ -130,12 +129,12 @@ pub fn handler(
         CausewayError::RequestNotPending
     );
 
-    // Bitmask + attestation envelope.
-    validate_participating_bitmask(
-        &participating_operators,
-        &operator_attestations,
-        ctx.accounts.vault.k_sig,
-    )?;
+    // Bitmask cardinality check (k_sig of 7).
+    let count: u8 = participating_operators.iter().filter(|b| **b).count() as u8;
+    require!(
+        count == ctx.accounts.vault.k_sig,
+        CausewayError::InvalidParticipatingBitmask
+    );
 
     // attempt_index ceiling.
     require!(
@@ -211,6 +210,13 @@ pub fn handler(
         }
     }
 
+    // Gather attestations from the sysvar walk into a 7-slot array
+    // matching the participating_operators bitmask layout. Slots for
+    // non-participating operators stay None. We skipped passing these
+    // as ix args (saves ~327 bytes — keeps the tx under Solana's
+    // 1232-byte ceiling); the Ed25519 ixs already carry them, the
+    // sysvar lets us read them back.
+    let mut operator_attestations: [Option<[u8; 64]>; 7] = [None; 7];
     for j in 0..k_sig {
         let position = (n - k_sig as i64 + j as i64) as usize;
         let ix = sysvar_instructions::load_instruction_at_checked(position, ix_sysvar)?;
@@ -230,16 +236,9 @@ pub fn handler(
             view.message == payload_hash.as_ref(),
             CausewayError::AttestationPayloadMismatch
         );
-        // The attestation envelope already matched the bitmask via
-        // `validate_participating_bitmask`; cross-check the bytes too so
-        // the on-chain stored attestation array agrees with what the
-        // sysvar saw.
-        let stored = operator_attestations[selected_indices[j]]
-            .ok_or(error!(CausewayError::OperatorAttestationMissingForBitmaskSlot))?;
-        require!(
-            view.signature == stored.as_ref(),
-            CausewayError::AttestationPayloadMismatch
-        );
+        let mut sig_arr = [0u8; 64];
+        sig_arr.copy_from_slice(view.signature);
+        operator_attestations[selected_indices[j]] = Some(sig_arr);
     }
 
     // All checks passed — flip Pending → Completed atomically.

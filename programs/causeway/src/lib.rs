@@ -106,7 +106,6 @@ pub mod causeway {
         signature_format: state::SignatureFormat,
         signature_blob: [u8; 80],
         signature_len: u8,
-        operator_attestations: [Option<[u8; 64]>; 7],
     ) -> Result<()> {
         instructions::complete_signing::handler(
             ctx,
@@ -116,7 +115,6 @@ pub mod causeway {
             signature_format,
             signature_blob,
             signature_len,
-            operator_attestations,
         )
     }
 

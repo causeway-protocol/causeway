@@ -192,6 +192,7 @@ fn parse_completed_signature(body: &[u8]) -> Result<Option<CompletedSignatureRaw
     advance!(1); // bump
     advance!(32); // vault
     advance!(32); // tenant
+    advance!(32); // request_id
     advance!(32); // derivation_path_hash
     advance!(133); // derivation_path_blob
     advance!(1); // derivation_path_len

@@ -243,10 +243,6 @@ pub async fn run(
     let mut sorted = resp.attestations.clone();
     sorted.sort_by_key(|a| a.participant_index);
 
-    // Build operator_attestations array indexed by 0..=6 (the
-    // participating_operators bitmask layout). Non-participating slots
-    // stay None.
-    let mut attestations_arr: [Option<[u8; 64]>; 7] = [None; 7];
     let mut ed25519_ixs = Vec::with_capacity(5);
     for entry in &sorted {
         // Operator index in the [0..=6] bitmask space is participant
@@ -268,7 +264,6 @@ pub async fn run(
         sig_arr.copy_from_slice(&entry.ed25519_signature);
         let mut pk_arr = [0u8; 32];
         pk_arr.copy_from_slice(&entry.identity_pubkey);
-        attestations_arr[op_idx] = Some(sig_arr);
         ed25519_ixs.push(build_ed25519_verify_ix(&pk_arr, &sig_arr, &payload_hash));
     }
     if ed25519_ixs.len() != 5 {
@@ -285,7 +280,6 @@ pub async fn run(
         signature_format: SignatureFormatBorsh::BtcSchnorr64,
         signature_blob,
         signature_len,
-        operator_attestations: attestations_arr,
     };
     let cs_ix = build_complete_signing_ix(
         &causeway_id,
