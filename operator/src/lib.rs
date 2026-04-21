@@ -6,6 +6,7 @@
 pub mod attestation;
 pub mod bootstrap;
 pub mod db;
+pub mod ecdsa;
 pub mod grpc;
 pub mod round;
 pub mod secret;
