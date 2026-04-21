@@ -78,6 +78,17 @@ async fn main() -> Result<()> {
     }
     let server_svc = service.into_server();
 
+    // ECDSA service registers only when an ETH share is present at
+    // CAUSEWAY_OPERATOR_ETH_SHARE_PATH. Bootstrap CLI lands the
+    // share file in a later Day-1 commit; until then the operator
+    // serves only the BTC FROST surface.
+    let eth_share_path =
+        std::env::var("CAUSEWAY_OPERATOR_ETH_SHARE_PATH").ok();
+    tracing::info!(
+        eth_share = ?eth_share_path,
+        "ECDSA service registration deferred until ETH bootstrap landed"
+    );
+
     tracing::info!(%addr, "operator gRPC server listening");
     Server::builder()
         .add_service(server_svc)
