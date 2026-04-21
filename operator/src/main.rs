@@ -14,6 +14,8 @@ use anyhow::{Context, Result};
 use tonic::transport::Server;
 use tracing_subscriber::{fmt, EnvFilter};
 
+use causeway_operator::ecdsa::bootstrap as ecdsa_bootstrap;
+use causeway_operator::ecdsa::grpc::OperatorEcdsaService;
 use causeway_operator::{bootstrap, db, grpc::OperatorService};
 
 #[tokio::main]
@@ -78,20 +80,51 @@ async fn main() -> Result<()> {
     }
     let server_svc = service.into_server();
 
-    // ECDSA service registers only when an ETH share is present at
-    // CAUSEWAY_OPERATOR_ETH_SHARE_PATH. Bootstrap CLI lands the
-    // share file in a later Day-1 commit; until then the operator
-    // serves only the BTC FROST surface.
-    let eth_share_path =
-        std::env::var("CAUSEWAY_OPERATOR_ETH_SHARE_PATH").ok();
-    tracing::info!(
-        eth_share = ?eth_share_path,
-        "ECDSA service registration deferred until ETH bootstrap landed"
-    );
+    // ECDSA service registers only when an ETH share is present.
+    // Operators boot BTC-only when the ETH share file is missing,
+    // letting M1.0 deployments coexist with M1.1 deployments.
+    let eth_share_path = std::env::var("CAUSEWAY_OPERATOR_ETH_SHARE_PATH")
+        .unwrap_or_else(|_| format!("/var/causeway/eth-shares/operator-{}.json", index));
+    let eth_identity_path = std::env::var("CAUSEWAY_OPERATOR_ETH_IDENTITY_PATH")
+        .unwrap_or_else(|_| format!("/var/causeway/eth-identities/operator-{}.key", index));
+
+    let mut server_builder = Server::builder();
+    let mut server_builder_with_btc = server_builder.add_service(server_svc);
+
+    if std::path::Path::new(&eth_share_path).exists()
+        && std::path::Path::new(&eth_identity_path).exists()
+    {
+        // Clone the Ed25519 secret into an Arc so the ECDSA service
+        // shares the same identity bytes. SigningKey doesn't own its
+        // bytes irreversibly so a clone is just a 32-byte copy.
+        let identity_arc = Arc::new(signing.identity.clone());
+        match ecdsa_bootstrap::load_ecdsa_state(
+            std::path::Path::new(&eth_share_path),
+            std::path::Path::new(&eth_identity_path),
+            identity_arc,
+        ) {
+            Ok(ecdsa_state) => {
+                tracing::info!(
+                    participant_index = ecdsa_state.participant_index,
+                    "ECDSA share + identity loaded; OperatorEcdsa registered"
+                );
+                let ecdsa_svc = OperatorEcdsaService::new(ecdsa_state);
+                server_builder_with_btc =
+                    server_builder_with_btc.add_service(ecdsa_svc.into_server());
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "ETH share found but failed to load; running BTC-only");
+            }
+        }
+    } else {
+        tracing::info!(
+            eth_share_path = %eth_share_path,
+            "no ETH share present; running BTC-only"
+        );
+    }
 
     tracing::info!(%addr, "operator gRPC server listening");
-    Server::builder()
-        .add_service(server_svc)
+    server_builder_with_btc
         .serve(addr)
         .await
         .context("operator gRPC server")?;

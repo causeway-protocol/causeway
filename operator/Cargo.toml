@@ -42,6 +42,7 @@ cait-sith = { version = "0.8", features = ["k256"] }
 k256 = { version = "0.13", features = ["arithmetic", "ecdsa"] }
 ecdsa = "0.16"
 rand_core = "0.6"
+sha3 = "0.10"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util"] }

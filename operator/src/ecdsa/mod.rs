@@ -13,6 +13,7 @@
 //!   bootstrap      — load ETH share + identity from disk
 //!   attestation    — sign I4 payload over the post-aggregation signature
 
+pub mod bootstrap;
 pub mod grpc;
 pub mod presign_session;
 pub mod session_store;
