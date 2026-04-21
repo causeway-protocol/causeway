@@ -1,0 +1,125 @@
+syntax = "proto3";
+
+// ECDSA-side operator service for ETH (and future ECDSA assets).
+//
+// The cait-sith threshold ECDSA stack runs presign and sign as two
+// separate protocols. They cannot be naively chained per-operator
+// because their message namespaces are distinct — operator A
+// finishing presign and starting sign while operator B is still in
+// presign causes A's sign-protocol messages to corrupt B's presign
+// state. The coordinator must barrier-sync the two phases.
+//
+// To enforce that, this service exposes two pairs of session-lifecycle
+// RPCs (one per phase). The operator stashes the per-session
+// PresignOutput between them; that secret material never leaves
+// the operator process.
+
+package causeway.operator_ecdsa.v1;
+
+message SessionId {
+  bytes bytes = 1; // 32 bytes; coordinator-chosen, deterministic from request_pda
+}
+
+// Phase A: open a new presign session. The operator constructs a
+// cait-sith presign protocol bound to (vault, tenant, path) and the
+// trusted-dealer triple shares this RPC carries. Returns immediately;
+// PumpPresignSession then drives it to completion.
+message OpenPresignRequest {
+  SessionId session_id = 1;
+  bytes vault = 2;                        // 32 bytes
+  bytes tenant_program_id = 3;            // 32 bytes
+  bytes derivation_path_canonical = 4;    // ≤ 133 bytes
+  uint32 epoch = 5;
+  // 1-based participant indices in this signing subset, ascending.
+  repeated uint32 participants = 6;
+  // Trusted-dealer triple shares for THIS operator. Coordinator
+  // dealt them; never reuse.
+  bytes triple0_share = 7;                // serialized cait_sith TripleShare<Secp256k1>
+  bytes triple0_pub = 8;                  // serialized cait_sith TriplePub<Secp256k1>
+  bytes triple1_share = 9;
+  bytes triple1_pub = 10;
+}
+
+message OpenPresignResponse {
+  bool accepted = 1;
+  string error_message = 2;
+}
+
+// Pump a session — deliver inbound messages from peers and pull
+// outbound actions. Coordinator calls repeatedly until finished=true.
+message PumpRequest {
+  SessionId session_id = 1;
+  repeated InboundMessage inbound = 2;
+}
+
+message InboundMessage {
+  uint32 from_participant = 1;
+  bytes data = 2;
+}
+
+message PumpResponse {
+  repeated OutboundAction outbound = 1;
+  bool finished = 2;
+  string error_message = 3;
+}
+
+message OutboundAction {
+  ActionKind kind = 1;
+  uint32 to_participant = 2;              // populated when SEND_PRIVATE
+  bytes data = 3;
+}
+
+enum ActionKind {
+  WAIT = 0;
+  SEND_MANY = 1;
+  SEND_PRIVATE = 2;
+}
+
+// Phase B: open a sign session. Operator looks up its stashed
+// PresignOutput by session_id, constructs a cait-sith sign protocol
+// bound to msg_hash, and prepares to be pumped.
+message OpenSignRequest {
+  SessionId session_id = 1;
+  bytes msg_hash = 2;                     // 32 bytes; keccak256(rlp(eip1559_tx)) for ETH
+  bytes tweaked_public_key = 3;           // 33 bytes compressed; coordinator-computed expected pk
+}
+
+message OpenSignResponse {
+  bool accepted = 1;
+  string error_message = 2;
+}
+
+// Close the session and retrieve the final signature plus the
+// operator's I4 attestation (Ed25519 over the canonical
+// complete_signing payload binding the actual signature blob).
+message CloseRequest {
+  SessionId session_id = 1;
+  // After aggregation, the coordinator hands back the recovery byte
+  // it computed via verification trial. Operator includes (r,s,v) in
+  // the I4 payload so the on-chain `complete_signing_eth` Ed25519
+  // sysvar walk binds to the exact bytes the secp256k1 precompile
+  // will verify.
+  uint32 recovery_byte = 2;
+  // Round-id (coordinator-derived) for the I4 payload.
+  bytes round_id = 3;                     // 32 bytes
+  uint32 attempt_index = 4;
+  uint32 participating_bitmask = 5;
+}
+
+message CloseResponse {
+  bool accepted = 1;
+  bytes signature_r = 2;                  // 32 bytes
+  bytes signature_s = 3;                  // 32 bytes
+  bytes operator_attestation = 4;         // 64 bytes Ed25519
+  bytes operator_identity_pubkey = 5;     // 32 bytes Ed25519 verifying key
+  bytes operator_eth_address = 6;         // 20 bytes; this operator's ETH address
+  string error_message = 7;
+}
+
+service OperatorEcdsa {
+  rpc OpenPresignSession(OpenPresignRequest) returns (OpenPresignResponse);
+  rpc PumpPresignSession(PumpRequest) returns (PumpResponse);
+  rpc OpenSignSession(OpenSignRequest) returns (OpenSignResponse);
+  rpc PumpSignSession(PumpRequest) returns (PumpResponse);
+  rpc CloseSession(CloseRequest) returns (CloseResponse);
+}

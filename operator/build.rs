@@ -6,12 +6,14 @@
 //! edits trigger a rebuild.
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let proto = "../crypto/frost-btc/proto/frost_btc.proto";
+    let frost_proto = "../crypto/frost-btc/proto/frost_btc.proto";
+    let ecdsa_proto = "../crypto/frost-btc/proto/operator_ecdsa.proto";
     let proto_dir = "../crypto/frost-btc/proto";
-    println!("cargo:rerun-if-changed={proto}");
+    println!("cargo:rerun-if-changed={frost_proto}");
+    println!("cargo:rerun-if-changed={ecdsa_proto}");
     tonic_build::configure()
         .build_server(true)
         .build_client(true)
-        .compile_protos(&[proto], &[proto_dir])?;
+        .compile_protos(&[frost_proto, ecdsa_proto], &[proto_dir])?;
     Ok(())
 }
