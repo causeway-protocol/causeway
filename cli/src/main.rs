@@ -85,6 +85,17 @@ enum Cmd {
         #[arg(long, default_value = "./bootstrap")]
         output_dir: std::path::PathBuf,
     },
+    /// Run cait-sith ETH DKG + write per-operator ECDSA share files
+    /// and secp256k1 identity files for the 5-of-7 demo stack.
+    /// Idempotent for identities; shares are overwritten every run.
+    BootstrapOperatorsEth {
+        #[arg(long, default_value = "Eth")]
+        asset: String,
+        #[arg(long, default_value_t = 1)]
+        epoch: u32,
+        #[arg(long, default_value = "./bootstrap")]
+        output_dir: std::path::PathBuf,
+    },
     /// Drive a signing round through the coordinator and print the
     /// resulting BIP-340 signature. Requires the coordinator daemon to
     /// be reachable at `--coordinator`.
@@ -298,6 +309,9 @@ async fn main() -> Result<()> {
         }
         Cmd::BootstrapOperators { asset, epoch, output_dir } => {
             commands::bootstrap_operators::run(&asset, epoch, 5, 7, &output_dir)?;
+        }
+        Cmd::BootstrapOperatorsEth { asset, epoch, output_dir } => {
+            commands::bootstrap_operators_eth::run(&asset, epoch, &output_dir)?;
         }
         Cmd::CoordinateSign { path, bitmask, sighash, coordinator, verify_bootstrap_dir } => {
             commands::coordinate_sign::run(

@@ -36,6 +36,10 @@ solana-sdk = "2.0"
 solana-client = "2.0"
 borsh = { version = "1", features = ["derive"] }
 bs58 = "0.5"
+cait-sith = { version = "0.8", features = ["k256"] }
+k256 = { version = "0.13", features = ["arithmetic", "ecdsa"] }
+sha3 = "0.10"
+rand_core = "0.6"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util"] }
