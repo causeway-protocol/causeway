@@ -17,8 +17,9 @@ use tonic::{Request, Response, Status};
 
 use super::presign_session::build_presign_driver;
 use super::session_store::{EcdsaSessionStore, SessionEntry, SessionId};
+use super::sign_session::{build_sign_driver, scalar_from_be_bytes};
 use super::state::EcdsaState;
-use super::wire::{decode_triple_pub, decode_triple_share};
+use super::wire::{decode_point, decode_triple_pub, decode_triple_share};
 
 pub mod proto {
     tonic::include_proto!("causeway.operator_ecdsa.v1");
@@ -217,24 +218,182 @@ impl OperatorEcdsa for OperatorEcdsaService {
 
     async fn open_sign_session(
         &self,
-        _request: Request<OpenSignRequest>,
+        request: Request<OpenSignRequest>,
     ) -> Result<Response<OpenSignResponse>, Status> {
-        // Day 2.
-        Err(Status::unimplemented("open_sign_session lands Day 2"))
+        let req = request.into_inner();
+        let session_id = parse_session_id(req.session_id.as_ref().map(|s| s.bytes.as_slice()))?;
+        if req.msg_hash.len() != 32 {
+            return Err(Status::invalid_argument("msg_hash must be 32 bytes"));
+        }
+        let msg_scalar = scalar_from_be_bytes(&req.msg_hash)
+            .map_err(|e| Status::invalid_argument(format!("msg_hash: {e}")))?;
+        let coordinator_tweaked_pk = decode_point(&req.tweaked_public_key)
+            .map_err(|e| Status::invalid_argument(format!("tweaked_public_key: {e}")))?;
+
+        let entry_arc = {
+            let store = self.sessions.lock().await;
+            store
+                .get(&session_id)
+                .ok_or_else(|| Status::not_found("unknown session_id"))?
+        };
+        let mut entry = entry_arc.lock().await;
+
+        // Pull the stashed PresignOutput out of the entry and replace
+        // with a SignDriver. We also confirm the coordinator's claimed
+        // tweaked_pk matches what the operator computed — defensive
+        // against a misconfigured coordinator. They MUST agree because
+        // both sides ran the same SHA-256 over the same inputs.
+        let new_entry = match std::mem::replace(
+            &mut *entry,
+            SessionEntry::Errored {
+                message: "transient: replaced during open_sign".into(),
+            },
+        ) {
+            SessionEntry::PresignOutputStashed {
+                presign_output,
+                tweaked_pk,
+                participants,
+                me,
+            } => {
+                if tweaked_pk != coordinator_tweaked_pk {
+                    SessionEntry::Errored {
+                        message: format!(
+                            "tweaked_pk mismatch: operator computed one value, \
+                             coordinator supplied another. tenant/path inputs disagree."
+                        ),
+                    }
+                } else {
+                    match build_sign_driver(&participants, me, tweaked_pk, presign_output, msg_scalar) {
+                        Ok(driver) => SessionEntry::SignDriver {
+                            protocol: driver,
+                            tweaked_pk,
+                        },
+                        Err(e) => SessionEntry::Errored {
+                            message: format!("sign init failed: {e:?}"),
+                        },
+                    }
+                }
+            }
+            other => SessionEntry::Errored {
+                message: format!(
+                    "session must be in PresignOutputStashed to open sign; was in {}",
+                    phase_label(&other)
+                ),
+            },
+        };
+        let is_error = matches!(&new_entry, SessionEntry::Errored { .. });
+        let err_msg = match &new_entry {
+            SessionEntry::Errored { message } => message.clone(),
+            _ => String::new(),
+        };
+        *entry = new_entry;
+        drop(entry);
+
+        if is_error {
+            return Ok(Response::new(OpenSignResponse {
+                accepted: false,
+                error_message: err_msg,
+            }));
+        }
+        Ok(Response::new(OpenSignResponse {
+            accepted: true,
+            error_message: String::new(),
+        }))
     }
 
     async fn pump_sign_session(
         &self,
-        _request: Request<PumpRequest>,
+        request: Request<PumpRequest>,
     ) -> Result<Response<PumpResponse>, Status> {
-        Err(Status::unimplemented("pump_sign_session lands Day 2"))
+        let req = request.into_inner();
+        let session_id = parse_session_id(req.session_id.as_ref().map(|s| s.bytes.as_slice()))?;
+        let entry_arc = {
+            let store = self.sessions.lock().await;
+            store
+                .get(&session_id)
+                .ok_or_else(|| Status::not_found("unknown session_id"))?
+        };
+        let mut entry = entry_arc.lock().await;
+
+        let (outbound, finished, replacement) = match &mut *entry {
+            SessionEntry::SignDriver {
+                protocol,
+                tweaked_pk,
+            } => {
+                for msg in &req.inbound {
+                    let from = Participant::from(msg.from_participant);
+                    protocol.message(from, MessageData::from(msg.data.clone()));
+                }
+
+                let mut outbound = Vec::new();
+                let mut maybe_output = None;
+                loop {
+                    match protocol.poke() {
+                        Ok(Action::Wait) => break,
+                        Ok(Action::SendMany(data)) => {
+                            outbound.push(OutboundAction {
+                                kind: ActionKind::SendMany as i32,
+                                to_participant: 0,
+                                data: data.into(),
+                            });
+                        }
+                        Ok(Action::SendPrivate(to, data)) => {
+                            outbound.push(OutboundAction {
+                                kind: ActionKind::SendPrivate as i32,
+                                to_participant: participant_to_u32(&to),
+                                data: data.into(),
+                            });
+                        }
+                        Ok(Action::Return(sig)) => {
+                            maybe_output = Some(sig);
+                            break;
+                        }
+                        Err(e) => {
+                            return Ok(Response::new(PumpResponse {
+                                outbound: Vec::new(),
+                                finished: true,
+                                error_message: format!("sign poke error: {e:?}"),
+                            }));
+                        }
+                    }
+                }
+
+                let replacement = maybe_output.map(|sig| SessionEntry::SignedReady {
+                    signature: sig,
+                    tweaked_pk: *tweaked_pk,
+                });
+                let finished = replacement.is_some();
+                (outbound, finished, replacement)
+            }
+            SessionEntry::SignedReady { .. } => (Vec::new(), true, None),
+            other => {
+                let phase = phase_label(other);
+                return Err(Status::failed_precondition(format!(
+                    "session is in phase {phase}, not Signing"
+                )));
+            }
+        };
+
+        if let Some(new_entry) = replacement {
+            *entry = new_entry;
+        }
+
+        drop(entry);
+        Ok(Response::new(PumpResponse {
+            outbound,
+            finished,
+            error_message: String::new(),
+        }))
     }
 
     async fn close_session(
         &self,
         _request: Request<CloseRequest>,
     ) -> Result<Response<CloseResponse>, Status> {
-        Err(Status::unimplemented("close_session lands Day 2"))
+        // Lands in next commit (close + attestation).
+        Err(Status::unimplemented(
+            "close_session attestation handler lands next commit",
+        ))
     }
 }
 
