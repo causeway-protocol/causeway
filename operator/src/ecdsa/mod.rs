@@ -17,5 +17,6 @@ pub mod bootstrap;
 pub mod grpc;
 pub mod presign_session;
 pub mod session_store;
+pub mod sign_session;
 pub mod state;
 pub mod wire;
