@@ -41,6 +41,42 @@ message RunSigningRoundResponse {
   string error_message = 5;    // populated when success=false
 }
 
+// ETH (cait-sith threshold ECDSA) flavour of RunSigningRound.
+// Carries the same context shape but the response includes ETH-
+// specific fields the CLI needs for `complete_signing_eth` ix
+// construction (eth addresses for the secp256k1_program sysvar walk).
+message RunEthSigningRoundRequest {
+  bytes signing_request_pda = 1;       // 32 bytes
+  bytes msg_hash = 2;                  // 32 bytes; keccak256(rlp(eip1559_tx))
+  bytes derivation_path_canonical = 3;
+  bytes derivation_path_hash = 4;      // 32 bytes
+  uint32 attempt_index = 5;
+  uint32 participating_bitmask = 6;
+  bytes vault = 7;                     // 32 bytes
+  bytes tenant_program_id = 8;         // 32 bytes
+  uint32 epoch = 9;
+  uint32 sighash_kind = 10;            // EthEip1559 = 1
+}
+
+message OperatorEthAttestation {
+  uint32 participant_index = 1;
+  bytes ed25519_signature = 2;         // 64 bytes — secp256k1 ECDSA over I4 payload
+  bytes identity_pubkey = 3;           // 32 bytes — Ed25519 (kept for parity with BTC)
+  bytes eth_address = 4;               // 20 bytes — what the on-chain precompile sees
+}
+
+message RunEthSigningRoundResponse {
+  bool success = 1;
+  bytes round_id = 2;                  // 32 bytes (= session_id)
+  bytes signature_r = 3;               // 32 bytes
+  bytes signature_s = 4;               // 32 bytes
+  uint32 recovery_byte = 5;            // 0 or 1
+  bytes tweaked_pubkey_compressed = 6; // 33 bytes
+  repeated OperatorEthAttestation attestations = 7;
+  string error_message = 8;
+}
+
 service CoordinatorControl {
   rpc RunSigningRound(RunSigningRoundRequest) returns (RunSigningRoundResponse);
+  rpc RunEthSigningRound(RunEthSigningRoundRequest) returns (RunEthSigningRoundResponse);
 }

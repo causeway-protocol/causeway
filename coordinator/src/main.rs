@@ -74,10 +74,42 @@ async fn main() -> Result<()> {
         .with_context(|| format!("decode CAUSEWAY_TENANT_PROGRAM_ID_BS58={tenant_bs58}"))?;
     tracing::info!(tenant_program_id = %tenant_bs58, "loaded tenant program id");
 
+    // Optional ETH vault pubkey (33-byte compressed secp256k1 hex).
+    // Coordinator runs BTC-only when not present.
+    let eth_pk_path = std::env::var("CAUSEWAY_ETH_PUBLIC_KEY_PATH")
+        .unwrap_or_else(|_| "/var/causeway/eth-public-key.hex".into());
+    let eth_vault_pubkey: Option<[u8; 33]> = match std::fs::read_to_string(&eth_pk_path) {
+        Ok(hex_str) => match hex::decode(hex_str.trim()) {
+            Ok(bytes) if bytes.len() == 33 => {
+                let mut arr = [0u8; 33];
+                arr.copy_from_slice(&bytes);
+                tracing::info!(path = %eth_pk_path, "ETH vault pubkey loaded");
+                Some(arr)
+            }
+            Ok(bytes) => {
+                tracing::warn!(
+                    path = %eth_pk_path,
+                    len = bytes.len(),
+                    "ETH vault pubkey wrong length, ignoring"
+                );
+                None
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "ETH vault pubkey hex decode failed");
+                None
+            }
+        },
+        Err(_) => {
+            tracing::info!(path = %eth_pk_path, "no ETH vault pubkey present; running BTC-only");
+            None
+        }
+    };
+
     let svc = ControlService::new(
         operator_endpoints,
         Arc::new(public_key_package),
         tenant_program_id,
+        eth_vault_pubkey,
     );
     tracing::info!(%addr, "coordinator control gRPC listening");
     Server::builder()
