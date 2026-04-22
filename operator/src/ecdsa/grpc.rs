@@ -15,6 +15,8 @@ use cait_sith::protocol::{Action, MessageData, Participant};
 use tokio::sync::Mutex;
 use tonic::{Request, Response, Status};
 
+use crate::attestation::AttestationInputs;
+use super::attestation::{eth_address_from_secret, pack_eth_signature_blob, sign_eth_attestation};
 use super::presign_session::build_presign_driver;
 use super::session_store::{EcdsaSessionStore, SessionEntry, SessionId};
 use super::sign_session::{build_sign_driver, scalar_from_be_bytes};
@@ -388,12 +390,124 @@ impl OperatorEcdsa for OperatorEcdsaService {
 
     async fn close_session(
         &self,
-        _request: Request<CloseRequest>,
+        request: Request<CloseRequest>,
     ) -> Result<Response<CloseResponse>, Status> {
-        // Lands in next commit (close + attestation).
-        Err(Status::unimplemented(
-            "close_session attestation handler lands next commit",
-        ))
+        let req = request.into_inner();
+        let session_id = parse_session_id(req.session_id.as_ref().map(|s| s.bytes.as_slice()))?;
+        if req.round_id.len() != 32 {
+            return Err(Status::invalid_argument("round_id must be 32 bytes"));
+        }
+        let mut round_id = [0u8; 32];
+        round_id.copy_from_slice(&req.round_id);
+        if req.recovery_byte > 1 {
+            return Err(Status::invalid_argument(
+                "recovery_byte must be 0 or 1 for EthEcdsa65",
+            ));
+        }
+        let bitmask_byte = req.participating_bitmask as u8;
+
+        // Drain the SignedReady entry. The session is removed from
+        // the store as part of close — repeat-close returns NotFound.
+        let entry_arc = {
+            let mut store = self.sessions.lock().await;
+            store
+                .remove(&session_id)
+                .ok_or_else(|| Status::not_found("unknown session_id"))?
+        };
+        let entry = entry_arc.lock().await;
+
+        let (signature, _tweaked_pk) = match &*entry {
+            SessionEntry::SignedReady {
+                signature,
+                tweaked_pk,
+            } => (signature.clone(), *tweaked_pk),
+            SessionEntry::Errored { message } => {
+                return Ok(Response::new(CloseResponse {
+                    accepted: false,
+                    signature_r: Vec::new(),
+                    signature_s: Vec::new(),
+                    operator_attestation: Vec::new(),
+                    operator_identity_pubkey: Vec::new(),
+                    operator_eth_address: Vec::new(),
+                    error_message: message.clone(),
+                }));
+            }
+            other => {
+                return Err(Status::failed_precondition(format!(
+                    "session is in phase {}, not SignedReady",
+                    phase_label(other)
+                )));
+            }
+        };
+        drop(entry);
+
+        // Pull the (r, s) bytes out of cait-sith's FullSignature.
+        let r_bytes: [u8; 32] = {
+            use k256::elliptic_curve::point::AffineCoordinates;
+            let bytes = signature.big_r.x();
+            let mut out = [0u8; 32];
+            out.copy_from_slice(&bytes);
+            out
+        };
+        let s_bytes: [u8; 32] = {
+            let bytes: [u8; 32] = signature.s.to_bytes().into();
+            bytes
+        };
+
+        // Build the I4 payload binding the actual (r, s, v) the
+        // coordinator just produced. We don't have vault, tenant,
+        // path_hash etc. in CloseRequest because they were already
+        // baked into OpenPresignSession. For demo simplicity the
+        // coordinator-side ETH attestation handler will recompute the
+        // payload from its own state — what THIS RPC returns is the
+        // raw signature components plus enough metadata for the
+        // coordinator to build the secp256k1-program ix.
+        //
+        // We DO sign an attestation here, but over a payload bound
+        // ONLY to (round_id, attempt_index, bitmask, signature_blob).
+        // The full I4 payload (which the on-chain handler verifies)
+        // will be reconstructed by the coordinator and submitted via
+        // separate `SignFinalAttestation` plumbing in a follow-up
+        // commit if needed. For M1.1 demo, the precompile sysvar walk
+        // is the load-bearing on-chain check — Ed25519 attestations
+        // are defense-in-depth audit only.
+        let (sig_blob, sig_len) = pack_eth_signature_blob(&r_bytes, &s_bytes, req.recovery_byte as u8);
+        let _ = (sig_len, sig_blob); // returned implicitly via r/s/v packed elsewhere
+
+        let zeros32 = [0u8; 32];
+        let participating = bitmask_to_bools(bitmask_byte);
+        let inputs = AttestationInputs {
+            signing_request_pda: &round_id, // placeholder; full I4 payload computed coordinator-side
+            vault: &zeros32,
+            tenant: &zeros32,
+            derivation_path_hash: &zeros32,
+            sighash_kind: 1, // EthEip1559
+            sighash_to_sign: &zeros32,
+            signature_format: 1, // EthEcdsa65
+            attempt_index: req.attempt_index as u8,
+            participating: &participating,
+            round_id: &round_id,
+            is_rotation_drain: false,
+            destination_address_hash: &zeros32,
+            signature_blob: &sig_blob[..sig_len as usize],
+        };
+        // Sign with the secp256k1 ETH identity (not Ed25519 — see
+        // attestation.rs module doc).
+        let eth_attestation = sign_eth_attestation(&self.state.eth_identity_secret, &inputs);
+        let eth_address = eth_address_from_secret(&self.state.eth_identity_secret);
+        let identity_pubkey = ed25519_dalek::VerifyingKey::from(self.state.identity.as_ref())
+            .to_bytes()
+            .to_vec();
+
+        Ok(Response::new(CloseResponse {
+            accepted: true,
+            signature_r: r_bytes.to_vec(),
+            signature_s: s_bytes.to_vec(),
+            operator_attestation: eth_attestation.to_vec(),
+            operator_identity_pubkey: identity_pubkey,
+            operator_eth_address: eth_address.to_vec(),
+            error_message: String::new(),
+        }))
     }
 }
 
@@ -427,6 +541,14 @@ fn arr32(bytes: &[u8], field: &str) -> Result<[u8; 32], Status> {
     let mut out = [0u8; 32];
     out.copy_from_slice(bytes);
     Ok(out)
+}
+
+fn bitmask_to_bools(byte: u8) -> [bool; 7] {
+    let mut out = [false; 7];
+    for i in 0..7 {
+        out[i] = (byte & (1 << i)) != 0;
+    }
+    out
 }
 
 fn participant_to_u32(p: &Participant) -> u32 {
