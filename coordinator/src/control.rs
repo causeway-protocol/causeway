@@ -23,6 +23,7 @@ use proto::{
 };
 
 use crate::ecdsa_orchestrator::{self, EcdsaOrchestratorInputs};
+use crate::ecdsa_recovery::compute_recovery_byte;
 
 /// Per-process state for the control plane.
 pub struct ControlService {
@@ -262,40 +263,6 @@ fn compute_tweaked_eth_pubkey(
     Ok(out)
 }
 
-/// Compute the recovery byte (0 or 1) by trying both candidates.
-/// Returns Some when one of them recovers the expected tweaked pk.
-fn compute_recovery_byte(
-    tweaked_pk: &[u8; 33],
-    msg_hash: &[u8; 32],
-    r: &[u8; 32],
-    s: &[u8; 32],
-) -> Option<u8> {
-    use ecdsa::Signature;
-    use ecdsa::RecoveryId;
-    use k256::ecdsa::VerifyingKey;
-    use k256::elliptic_curve::scalar::FromUintUnchecked;
-    use k256::elliptic_curve::sec1::{FromEncodedPoint, ToEncodedPoint};
-    use k256::{EncodedPoint, PublicKey, Scalar, Secp256k1, U256};
-
-    let r_scalar = Scalar::from_uint_unchecked(U256::from_be_slice(r));
-    let s_scalar = Scalar::from_uint_unchecked(U256::from_be_slice(s));
-    let signature: Signature<Secp256k1> = Signature::from_scalars(r_scalar, s_scalar).ok()?;
-
-    let expected_encoded = EncodedPoint::from_bytes(tweaked_pk).ok()?;
-    let expected_pk: PublicKey = PublicKey::from_encoded_point(&expected_encoded).into_option()?;
-    let expected_uncompressed = expected_pk.to_encoded_point(false);
-
-    for v in 0u8..=1 {
-        let recovery_id = RecoveryId::from_byte(v)?;
-        if let Ok(recovered) = VerifyingKey::recover_from_prehash(msg_hash, &signature, recovery_id) {
-            let recovered_uncompressed = recovered.to_encoded_point(false);
-            if recovered_uncompressed.as_bytes() == expected_uncompressed.as_bytes() {
-                return Some(v);
-            }
-        }
-    }
-    None
-}
 
 fn bitmask_to_bools(byte: u8) -> [bool; 7] {
     let mut out = [false; 7];

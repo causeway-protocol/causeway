@@ -4,6 +4,7 @@ pub mod conflict;
 pub mod control;
 pub mod dispatch;
 pub mod ecdsa_orchestrator;
+pub mod ecdsa_recovery;
 pub mod ecdsa_triples;
 pub mod ecdsa_wire;
 pub mod ed25519_ix;
