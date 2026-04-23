@@ -40,6 +40,9 @@ cait-sith = { version = "0.8", features = ["k256"] }
 k256 = { version = "0.13", features = ["arithmetic", "ecdsa"] }
 sha3 = "0.10"
 rand_core = "0.6"
+alloy = { version = "0.5", features = ["consensus", "providers", "rpc-types-eth", "transport-http", "network", "rlp"] }
+alloy-rlp = "0.3"
+alloy-primitives = "0.8"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util"] }
