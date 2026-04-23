@@ -12,6 +12,7 @@ pub struct Config {
     pub solana_rpc_url: String,
     pub solana_ws_url: String,
     pub bitcoind_rpc_url: String,
+    pub eth_rpc_url: String,
     pub operator_endpoints: Vec<String>,
 }
 
@@ -25,6 +26,8 @@ impl Config {
             .unwrap_or_else(|_| {
                 "http://causeway:causeway_dev@localhost:48332".to_string()
             });
+        let eth_rpc_url = std::env::var("CAUSEWAY_ETH_RPC_URL")
+            .unwrap_or_else(|_| "http://localhost:8545".to_string());
         let operator_endpoints_raw = std::env::var("CAUSEWAY_OPERATOR_ENDPOINTS")
             .unwrap_or_else(|_| {
                 (50051..=50057)
@@ -49,6 +52,7 @@ impl Config {
             solana_rpc_url,
             solana_ws_url,
             bitcoind_rpc_url,
+            eth_rpc_url,
             operator_endpoints,
         })
     }

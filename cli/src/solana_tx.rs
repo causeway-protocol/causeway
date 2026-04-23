@@ -242,6 +242,59 @@ pub fn build_initiate_btc_send_ix(
     }
 }
 
+#[derive(Debug, Clone, BorshSerialize)]
+pub struct InitiateEthSendArgs {
+    pub request_id: [u8; 32],
+    pub derivation_path_hash: [u8; 32],
+    pub derivation_path: Vec<Vec<u8>>,
+    /// keccak256(rlp(eip1559_tx)) — the message the threshold quorum
+    /// will sign. Becomes `signing_request.sighash_to_sign` on chain.
+    pub msg_hash: [u8; 32],
+    pub deadline_slot: u64,
+}
+
+/// Build the tenant-demo `initiate_eth_send` instruction. Same
+/// account layout as `initiate_btc_send` but with asset_byte=0x01
+/// (Eth) feeding into the tenant_authority PDA derivation, so the
+/// resulting on-chain SigningRequest is asset-tagged ETH.
+pub fn build_initiate_eth_send_ix(
+    causeway_program_id: &Pubkey,
+    tenant_program_id: &Pubkey,
+    user: &Pubkey,
+    vault: &Pubkey,
+    args: &InitiateEthSendArgs,
+) -> Instruction {
+    let (tenant_authority, _) =
+        find_tenant_authority(tenant_program_id, /* AssetId::Eth */ 1, &args.derivation_path_hash);
+    let (signing_request, _) = find_signing_request(
+        causeway_program_id,
+        vault,
+        &tenant_authority,
+        &args.derivation_path_hash,
+        &args.request_id,
+    );
+    let (tenant_request, _) = find_tenant_request(tenant_program_id, user, &args.request_id);
+
+    let mut data = Vec::new();
+    data.extend_from_slice(&anchor_ix_discriminator("initiate_eth_send"));
+    args.serialize(&mut data).expect("borsh serialize");
+
+    Instruction {
+        program_id: *tenant_program_id,
+        accounts: vec![
+            AccountMeta::new(tenant_request, false),
+            AccountMeta::new(signing_request, false),
+            AccountMeta::new_readonly(*vault, false),
+            AccountMeta::new_readonly(*tenant_program_id, false),
+            AccountMeta::new_readonly(tenant_authority, false),
+            AccountMeta::new(*user, true),
+            AccountMeta::new_readonly(*causeway_program_id, false),
+            AccountMeta::new_readonly(system_program::id(), false),
+        ],
+        data,
+    }
+}
+
 /// Build one Ed25519Program verification instruction. Layout matches
 /// the Solana runtime's expectations and the on-chain
 /// `parse_ed25519_instruction` (16-byte header+offsets, then pubkey,

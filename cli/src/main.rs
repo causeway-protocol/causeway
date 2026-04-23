@@ -134,6 +134,27 @@ enum Cmd {
         #[arg(long, default_value = "anvil")]
         network: String,
     },
+    /// Submit `tenant_demo::initiate_eth_send` as the user. Builds
+    /// the EIP-1559 tx, computes the keccak256 sighash, persists
+    /// pending state for `complete-eth`, and submits the on-chain
+    /// initiation. Tenant program enforces user-pubkey binding.
+    InitiateEthSend {
+        #[arg(long)]
+        user_keypair: std::path::PathBuf,
+        #[arg(long, default_value = "./bootstrap/payer.json")]
+        fee_payer: std::path::PathBuf,
+        #[arg(long)]
+        to: String,
+        #[arg(long)]
+        amount_wei: String,
+        #[arg(long, default_value_t = 4500)]
+        deadline_slots: u64,
+        #[arg(long, default_value = "./bootstrap")]
+        bootstrap_dir: std::path::PathBuf,
+        /// Negative-test escape hatch — same as BTC's flag.
+        #[arg(long)]
+        spoof_path_pubkey: Option<String>,
+    },
     /// Print the per-user BTC vault address. Each user gets a distinct
     /// address keyed on their Solana pubkey via the Causeway tenant
     /// tweak. No on-chain action.
@@ -346,6 +367,35 @@ async fn main() -> Result<()> {
         }
         Cmd::OpenVaultEth { user_keypair, bootstrap_dir, network } => {
             commands::open_vault_eth::run(&bootstrap_dir, &user_keypair, &network)?;
+        }
+        Cmd::InitiateEthSend {
+            user_keypair,
+            fee_payer,
+            to,
+            amount_wei,
+            deadline_slots,
+            bootstrap_dir,
+            spoof_path_pubkey,
+        } => {
+            let target = spoof_path_pubkey
+                .as_deref()
+                .map(|s| s.parse::<solana_sdk::pubkey::Pubkey>())
+                .transpose()
+                .context("parse --spoof-path-pubkey")?;
+            let amount = alloy::primitives::U256::from_str_radix(&amount_wei, 10)
+                .context("parse --amount-wei")?;
+            commands::initiate_eth_send::run(
+                &bootstrap_dir,
+                &cfg.eth_rpc_url,
+                &cfg.solana_rpc_url,
+                &user_keypair,
+                &fee_payer,
+                &to,
+                amount,
+                deadline_slots,
+                target,
+            )
+            .await?;
         }
         Cmd::InitiateSend {
             user_keypair,
