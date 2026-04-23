@@ -92,6 +92,25 @@ services:
       retries: 60
 
   # -----------------------------------------------------------------
+  # Anvil — local EVM node for the ETH demo. Foundry's testnet image.
+  # 10 pre-funded accounts (100 ETH each) for deposit faucets; chain
+  # id 31337. Block time 2s so the demo loop doesn't wait long for
+  # confirmations. Persistent state goes nowhere — fresh chain each
+  # `up`, mirroring the solana-test-validator's `--reset` semantics.
+  # -----------------------------------------------------------------
+  anvil:
+    image: ghcr.io/foundry-rs/foundry:latest
+    command:
+      - "anvil --host 0.0.0.0 --port 8545 --chain-id 31337 --accounts 10 --balance 100 --block-time 2"
+    ports:
+      - "8545:8545"
+    healthcheck:
+      test: ["CMD-SHELL", "cast block-number --rpc-url http://localhost:8545 || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  # -----------------------------------------------------------------
   # 7 operator daemons. Each gets its own logical Postgres DB and a
   # unique gRPC port (50051..50057). Identity keypairs live in
   # ./docker/operators/<i>.keypair and are mounted read-only.
