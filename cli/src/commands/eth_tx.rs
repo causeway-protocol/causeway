@@ -90,3 +90,63 @@ pub fn parse_address(s: &str) -> Result<Address> {
     arr.copy_from_slice(&bytes);
     Ok(Address::from(arr))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_address_round_trips() {
+        let addr = parse_address("0x70997970C51812dc3A010C7d01b50e0d17dc79C8").expect("parse");
+        assert_eq!(
+            hex::encode(addr.as_slice()),
+            "70997970c51812dc3a010c7d01b50e0d17dc79c8"
+        );
+    }
+
+    #[test]
+    fn parse_address_rejects_short() {
+        assert!(parse_address("0xdeadbeef").is_err());
+    }
+
+    #[test]
+    fn eip1559_sighash_is_deterministic_and_rlp_starts_0x02() {
+        let plan = EthSendPlan {
+            from: Address::from([0u8; 20]),
+            to: parse_address("0x70997970C51812dc3A010C7d01b50e0d17dc79C8").unwrap(),
+            value_wei: U256::from(1_000_000_000_000_000_000u128),
+            nonce: 0,
+            chain_id: 31337,
+            max_fee_per_gas: 3_500_000_000,
+            max_priority_fee_per_gas: 2_000_000_000,
+            gas_limit: 21_000,
+        };
+        let tx = build_eip1559_tx(&plan);
+        let h1 = compute_sighash(&tx);
+        let tx2 = build_eip1559_tx(&plan);
+        let h2 = compute_sighash(&tx2);
+        assert_eq!(h1, h2, "sighash must be deterministic");
+        assert_ne!(h1, [0u8; 32], "sighash must be nonzero");
+
+        let rlp = rlp_encode_unsigned(&tx);
+        assert_eq!(rlp[0], 0x02, "EIP-1559 type prefix expected at byte 0");
+    }
+
+    #[test]
+    fn changing_nonce_changes_sighash() {
+        let mut plan = EthSendPlan {
+            from: Address::from([0u8; 20]),
+            to: parse_address("0x70997970C51812dc3A010C7d01b50e0d17dc79C8").unwrap(),
+            value_wei: U256::from(1u128),
+            nonce: 0,
+            chain_id: 31337,
+            max_fee_per_gas: 1_000_000_000,
+            max_priority_fee_per_gas: 1_000_000_000,
+            gas_limit: 21_000,
+        };
+        let h0 = compute_sighash(&build_eip1559_tx(&plan));
+        plan.nonce = 1;
+        let h1 = compute_sighash(&build_eip1559_tx(&plan));
+        assert_ne!(h0, h1);
+    }
+}
