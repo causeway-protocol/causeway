@@ -123,6 +123,17 @@ enum Cmd {
         #[arg(long, default_value = "testnet4")]
         network: String,
     },
+    /// Print the per-user ETH vault address (EIP-55 checksummed).
+    /// Each Solana user gets a distinct address via the Causeway
+    /// tenant tweak. No on-chain action.
+    OpenVaultEth {
+        #[arg(long)]
+        user_keypair: std::path::PathBuf,
+        #[arg(long, default_value = "./bootstrap")]
+        bootstrap_dir: std::path::PathBuf,
+        #[arg(long, default_value = "anvil")]
+        network: String,
+    },
     /// Print the per-user BTC vault address. Each user gets a distinct
     /// address keyed on their Solana pubkey via the Causeway tenant
     /// tweak. No on-chain action.
@@ -332,6 +343,9 @@ async fn main() -> Result<()> {
         }
         Cmd::OpenVault { user_keypair, bootstrap_dir, network } => {
             commands::user_vault::open_vault(&bootstrap_dir, &user_keypair, &network)?;
+        }
+        Cmd::OpenVaultEth { user_keypair, bootstrap_dir, network } => {
+            commands::open_vault_eth::run(&bootstrap_dir, &user_keypair, &network)?;
         }
         Cmd::InitiateSend {
             user_keypair,
