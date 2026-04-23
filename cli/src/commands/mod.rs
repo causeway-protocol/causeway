@@ -4,6 +4,7 @@
 pub mod bootstrap_operators;
 pub mod bootstrap_operators_eth;
 pub mod broadcast;
+pub mod eth_address;
 pub mod btc_spend;
 pub mod complete_and_broadcast;
 pub mod coordinate_sign;
