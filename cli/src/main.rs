@@ -22,6 +22,7 @@ use tracing_subscriber::{fmt, EnvFilter};
 mod bitcoind;
 mod commands;
 mod config;
+mod eth_rpc;
 mod solana_rpc;
 mod solana_tx;
 mod ui;
