@@ -295,6 +295,63 @@ pub fn build_initiate_eth_send_ix(
     }
 }
 
+/// Solana built-in secp256k1_program (ECDSA verify) — id encoded as
+/// the bs58 string in `solana_sdk::secp256k1_program::ID`.
+pub fn secp256k1_program_id() -> Pubkey {
+    solana_sdk::secp256k1_program::id()
+}
+
+/// Build one secp256k1_program verification instruction.
+///
+/// Layout (matches the Solana runtime + the on-chain
+/// `parse_secp256k1_instruction`):
+///
+///   byte 0:    num_signatures (u8) = 1
+///   bytes 1..12: SecpSignatureOffsets (11 bytes; u8 instruction
+///                indices, u16 LE offsets and sizes)
+///   bytes 12.. : payload (signature 64, eth_address 20, message N)
+///
+/// CLI emits k_sig of these immediately before
+/// `complete_signing` for ETH-asset vaults.
+pub fn build_secp256k1_verify_ix(
+    eth_address: &[u8; 20],
+    signature: &[u8; 64],
+    message: &[u8],
+) -> Instruction {
+    const SAME_INSTRUCTION: u8 = u8::MAX;
+    const HEADER_LEN: usize = 1;
+    const OFFSETS_LEN: usize = 11;
+    const ADDR_LEN: usize = 20;
+    const SIG_LEN: usize = 64;
+
+    let mut data =
+        Vec::with_capacity(HEADER_LEN + OFFSETS_LEN + SIG_LEN + ADDR_LEN + message.len());
+    data.push(1u8); // num_signatures
+
+    // Layout the payload after the 12-byte preamble: signature (64)
+    // first, then eth_address (20), then message.
+    let signature_offset = (HEADER_LEN + OFFSETS_LEN) as u16;
+    let eth_address_offset = signature_offset + SIG_LEN as u16;
+    let message_offset = eth_address_offset + ADDR_LEN as u16;
+    data.extend_from_slice(&signature_offset.to_le_bytes());
+    data.push(SAME_INSTRUCTION);
+    data.extend_from_slice(&eth_address_offset.to_le_bytes());
+    data.push(SAME_INSTRUCTION);
+    data.extend_from_slice(&message_offset.to_le_bytes());
+    data.extend_from_slice(&(message.len() as u16).to_le_bytes());
+    data.push(SAME_INSTRUCTION);
+
+    data.extend_from_slice(signature);
+    data.extend_from_slice(eth_address);
+    data.extend_from_slice(message);
+
+    Instruction {
+        program_id: secp256k1_program_id(),
+        accounts: vec![],
+        data,
+    }
+}
+
 /// Build one Ed25519Program verification instruction. Layout matches
 /// the Solana runtime's expectations and the on-chain
 /// `parse_ed25519_instruction` (16-byte header+offsets, then pubkey,
