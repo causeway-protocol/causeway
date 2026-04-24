@@ -277,7 +277,7 @@ pub async fn run(
         participating_operators: participating,
         attempt_index: 0,
         round_id: round_id_arr,
-        signature_format: SignatureFormatBorsh::BtcSchnorr64,
+        signature_format: SignatureFormatBorsh::Schnorr64,
         signature_blob,
         signature_len,
     };

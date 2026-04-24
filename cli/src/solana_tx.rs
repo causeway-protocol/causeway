@@ -412,9 +412,12 @@ pub fn participating_byte(bits: &[bool; 7]) -> u8 {
 #[borsh(use_discriminant = true)]
 #[repr(u8)]
 pub enum SignatureFormatBorsh {
-    BtcSchnorr64 = 0,
-    EthEcdsa65 = 1,
-    ZecTSchnorr64 = 2,
+    /// 64-byte BIP-340 Schnorr (BTC Taproot key-spend).
+    Schnorr64 = 0,
+    /// DER-encoded ECDSA, 70-72 bytes (ZEC-T or other DER consumers).
+    EcdsaDer = 1,
+    /// 65-byte recoverable ECDSA `r || s || v` (ETH).
+    EcdsaRecoverable65 = 2,
 }
 
 #[derive(Debug, Clone, BorshSerialize)]
