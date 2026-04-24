@@ -135,6 +135,16 @@ enum Cmd {
         #[arg(long, default_value = "anvil")]
         network: String,
     },
+    /// Submit `initialize_vault` for an ETH vault (asset=Eth).
+    /// Reads `bootstrap/roster-eth.json` and `public-key-eth.hex`.
+    InitVaultEth {
+        #[arg(long, default_value_t = 1)]
+        epoch: u32,
+        #[arg(long, default_value = "./bootstrap/payer.json")]
+        payer: std::path::PathBuf,
+        #[arg(long, default_value = "./bootstrap")]
+        bootstrap_dir: std::path::PathBuf,
+    },
     /// Submit `tenant_demo::initiate_eth_send` as the user. Builds
     /// the EIP-1559 tx, computes the keccak256 sighash, persists
     /// pending state for `complete-eth`, and submits the on-chain
@@ -368,6 +378,11 @@ async fn main() -> Result<()> {
         }
         Cmd::OpenVaultEth { user_keypair, bootstrap_dir, network } => {
             commands::open_vault_eth::run(&bootstrap_dir, &user_keypair, &network)?;
+        }
+        Cmd::InitVaultEth { epoch, payer, bootstrap_dir } => {
+            let rpc = solana_rpc::SolanaRpc::new(&cfg.solana_rpc_url);
+            commands::init_vault_eth::run(&rpc, &cfg.solana_rpc_url, &payer, &bootstrap_dir, epoch)
+                .await?;
         }
         Cmd::InitiateEthSend {
             user_keypair,

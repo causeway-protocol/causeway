@@ -6,6 +6,7 @@ pub mod bootstrap_operators_eth;
 pub mod broadcast;
 pub mod eth_address;
 pub mod eth_tx;
+pub mod init_vault_eth;
 pub mod initiate_eth_send;
 pub mod open_vault_eth;
 pub mod btc_spend;
