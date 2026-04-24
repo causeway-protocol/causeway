@@ -85,3 +85,34 @@ pub enum SignatureFormat {
     /// 65-byte recoverable ECDSA `r || s || v` (ETH).
     EcdsaRecoverable65 = 2,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sighash_kind_discriminants_pinned_for_wire_compat() {
+        // CLI side encodes these as raw bytes via Borsh; if a
+        // refactor renumbers them, every off-chain client breaks
+        // silently. Pin them explicitly so the diff catches it.
+        assert_eq!(SighashKind::BtcTaprootKeySpend as u8, 0);
+        assert_eq!(SighashKind::BtcSegwitV0 as u8, 1);
+        assert_eq!(SighashKind::EthLegacy as u8, 2);
+        assert_eq!(SighashKind::EthEip1559 as u8, 3);
+        assert_eq!(SighashKind::ZecTransparentZip244 as u8, 4);
+    }
+
+    #[test]
+    fn signature_format_discriminants_pinned_for_wire_compat() {
+        assert_eq!(SignatureFormat::Schnorr64 as u8, 0);
+        assert_eq!(SignatureFormat::EcdsaDer as u8, 1);
+        assert_eq!(SignatureFormat::EcdsaRecoverable65 as u8, 2);
+    }
+
+    #[test]
+    fn asset_id_discriminants_pinned_for_wire_compat() {
+        assert_eq!(AssetId::Btc as u8, 0);
+        assert_eq!(AssetId::Eth as u8, 1);
+        assert_eq!(AssetId::ZecT as u8, 2);
+    }
+}
