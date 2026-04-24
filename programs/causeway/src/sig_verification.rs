@@ -167,6 +167,119 @@ pub fn parse_ed25519_instruction(data: &[u8]) -> Result<Ed25519View<'_>, Ed25519
     })
 }
 
+/// View into a parsed secp256k1 verification instruction. Mirrors
+/// `Ed25519View` but uses ETH's 20-byte `eth_address` instead of a
+/// 32-byte pubkey, per the `secp256k1_program` precompile spec.
+#[derive(Debug)]
+pub struct Secp256k1View<'a> {
+    pub num_signatures: u8,
+    pub eth_address: &'a [u8],
+    pub signature: &'a [u8],
+    pub message: &'a [u8],
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Secp256k1ParseError {
+    /// Header missing or `num_signatures != 1`.
+    BadHeader,
+    /// Offsets table truncated.
+    OffsetsTruncated,
+    /// One of the `*_instruction_index` fields was not 0xFF.
+    CrossInstructionRefUnsupported,
+    /// An offset/size combination ran past the end of the instruction data.
+    OffsetOutOfBounds,
+    /// `eth_address_offset` slice is not 20 bytes.
+    EthAddressSizeWrong,
+    /// `signature_offset` slice is not 64 bytes.
+    SignatureSizeWrong,
+}
+
+const SECP256K1_OFFSETS_LEN: usize = 11;
+const SECP256K1_HEADER_LEN: usize = 1;
+/// `0xFF` for secp256k1 — *not* `0xFFFF` like Ed25519 — because the
+/// instruction-index fields are u8 here (single-byte) rather than u16.
+const SECP256K1_SAME_INSTRUCTION: u8 = u8::MAX;
+
+/// Parse one `secp256k1_program` verification instruction's data.
+///
+/// Layout (matches Solana runtime + the precompile docs):
+///
+///   byte 0:    num_signatures (u8) = 1
+///   bytes 1..12: SecpSignatureOffsets (11 bytes)
+///       signature_offset             u16 LE
+///       signature_instruction_index  u8  (= 0xFF, "same instruction")
+///       eth_address_offset           u16 LE
+///       eth_address_instruction_index u8 (= 0xFF)
+///       message_data_offset          u16 LE
+///       message_data_size            u16 LE
+///       message_instruction_index    u8  (= 0xFF)
+///   then payload bytes at the offsets above.
+pub fn parse_secp256k1_instruction(data: &[u8]) -> Result<Secp256k1View<'_>, Secp256k1ParseError> {
+    if data.len() < SECP256K1_HEADER_LEN {
+        return Err(Secp256k1ParseError::BadHeader);
+    }
+    let num_signatures = data[0];
+    if num_signatures != 1 {
+        return Err(Secp256k1ParseError::BadHeader);
+    }
+
+    let offsets_start = SECP256K1_HEADER_LEN;
+    let offsets_end = offsets_start + SECP256K1_OFFSETS_LEN;
+    if data.len() < offsets_end {
+        return Err(Secp256k1ParseError::OffsetsTruncated);
+    }
+    let off = &data[offsets_start..offsets_end];
+
+    let signature_offset = u16::from_le_bytes([off[0], off[1]]) as usize;
+    let signature_instruction_index = off[2];
+    let eth_address_offset = u16::from_le_bytes([off[3], off[4]]) as usize;
+    let eth_address_instruction_index = off[5];
+    let message_data_offset = u16::from_le_bytes([off[6], off[7]]) as usize;
+    let message_data_size = u16::from_le_bytes([off[8], off[9]]) as usize;
+    let message_instruction_index = off[10];
+
+    if signature_instruction_index != SECP256K1_SAME_INSTRUCTION
+        || eth_address_instruction_index != SECP256K1_SAME_INSTRUCTION
+        || message_instruction_index != SECP256K1_SAME_INSTRUCTION
+    {
+        return Err(Secp256k1ParseError::CrossInstructionRefUnsupported);
+    }
+
+    let signature_end = signature_offset
+        .checked_add(64)
+        .ok_or(Secp256k1ParseError::OffsetOutOfBounds)?;
+    let eth_address_end = eth_address_offset
+        .checked_add(20)
+        .ok_or(Secp256k1ParseError::OffsetOutOfBounds)?;
+    let message_end = message_data_offset
+        .checked_add(message_data_size)
+        .ok_or(Secp256k1ParseError::OffsetOutOfBounds)?;
+    if signature_end > data.len()
+        || eth_address_end > data.len()
+        || message_end > data.len()
+    {
+        return Err(Secp256k1ParseError::OffsetOutOfBounds);
+    }
+
+    let eth_address = &data[eth_address_offset..eth_address_end];
+    let signature = &data[signature_offset..signature_end];
+    let message = &data[message_data_offset..message_end];
+
+    if eth_address.len() != 20 {
+        return Err(Secp256k1ParseError::EthAddressSizeWrong);
+    }
+    if signature.len() != 64 {
+        return Err(Secp256k1ParseError::SignatureSizeWrong);
+    }
+
+    Ok(Secp256k1View {
+        num_signatures,
+        eth_address,
+        signature,
+        message,
+    })
+}
+
 /// Half the secp256k1 group order, big-endian. A signature is "low-S" iff
 /// `s <= n/2` where `n` is the curve's group order. Modern Bitcoin and
 /// Ethereum chains reject high-S signatures as a malleability defence.

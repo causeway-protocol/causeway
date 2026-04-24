@@ -17,7 +17,9 @@ use anchor_lang::solana_program::sysvar::instructions as sysvar_instructions;
 use crate::derivation_path::{compute_payload_hash, compute_round_id, CompletePayloadInputs};
 use crate::errors::CausewayError;
 use crate::events::RequestCompleted;
-use crate::sig_verification::{parse_canonical_der_low_s, parse_ed25519_instruction};
+use crate::sig_verification::{
+    parse_canonical_der_low_s, parse_ed25519_instruction, parse_secp256k1_instruction,
+};
 use crate::state::{
     CompletedSignature, RequestStatus, SignatureFormat, SigningRequest, Vault,
 };
@@ -210,34 +212,78 @@ pub fn handler(
         }
     }
 
-    // Gather attestations from the sysvar walk into a 7-slot array
-    // matching the participating_operators bitmask layout. Slots for
-    // non-participating operators stay None. We skipped passing these
-    // as ix args (saves ~327 bytes — keeps the tx under Solana's
-    // 1232-byte ceiling); the Ed25519 ixs already carry them, the
-    // sysvar lets us read them back.
+    // Gather attestations from the sysvar walk. Two flavours:
+    //
+    //   * BTC / ZEC-T (Schnorr64 / EcdsaDer): the ed25519_program
+    //     precompile is in the n-k_sig..n positions, each carrying a
+    //     32-byte operator identity pubkey + 64-byte signature over
+    //     the canonical I4 payload_hash. Operator identity bytes
+    //     match `vault.operator_set[selected_indices[j]]`.
+    //
+    //   * ETH (EcdsaRecoverable65): the secp256k1_program precompile
+    //     is in those positions, each carrying a 20-byte ETH address
+    //     + 64-byte ECDSA signature over keccak256(payload_hash).
+    //     The 20-byte address matches the low 20 bytes of
+    //     `vault.operator_set[selected_indices[j]]` (we pack ETH
+    //     addresses into the low bytes of the 32-byte Pubkey slot —
+    //     see Vault::eth_operator_address).
+    //
+    // The operator-side I4 attestation signing already produced the
+    // right (sig, pubkey/eth_addr) pair for whichever asset this
+    // vault holds; the precompile validates the cryptographic part
+    // and we cross-check the bound identity here.
     let mut operator_attestations: [Option<[u8; 64]>; 7] = [None; 7];
+    let is_eth_path = matches!(signature_format, SignatureFormat::EcdsaRecoverable65);
     for j in 0..k_sig {
         let position = (n - k_sig as i64 + j as i64) as usize;
         let ix = sysvar_instructions::load_instruction_at_checked(position, ix_sysvar)?;
-        require_keys_eq!(
-            ix.program_id,
-            anchor_lang::solana_program::ed25519_program::ID,
-            CausewayError::Ed25519InstructionsMisplaced,
-        );
-        let view = parse_ed25519_instruction(&ix.data)
-            .map_err(|_| error!(CausewayError::Ed25519InstructionsMisplaced))?;
-        let expected_signer = ctx.accounts.vault.operator_set[selected_indices[j]];
-        require!(
-            view.pubkey == expected_signer.as_ref(),
-            CausewayError::OperatorPubkeyMismatch
-        );
-        require!(
-            view.message == payload_hash.as_ref(),
-            CausewayError::AttestationPayloadMismatch
-        );
+        let sig_bytes;
+        if is_eth_path {
+            require_keys_eq!(
+                ix.program_id,
+                anchor_lang::solana_program::secp256k1_program::ID,
+                CausewayError::Ed25519InstructionsMisplaced,
+            );
+            let view = parse_secp256k1_instruction(&ix.data)
+                .map_err(|_| error!(CausewayError::Ed25519InstructionsMisplaced))?;
+            // Compare against the low 20 bytes of operator_set[i].
+            let expected = ctx.accounts.vault.eth_operator_address(selected_indices[j]);
+            require!(
+                view.eth_address == expected.as_ref(),
+                CausewayError::OperatorPubkeyMismatch
+            );
+            // ETH operator-side I4 signs over keccak256(payload_hash);
+            // the precompile has already verified the sig over the
+            // message bytes attached to this ix, so what we check
+            // here is that those message bytes equal what we expect.
+            // We use solana_program::keccak to recompute.
+            let expected_msg = anchor_lang::solana_program::keccak::hash(payload_hash.as_ref());
+            require!(
+                view.message == expected_msg.0.as_ref(),
+                CausewayError::AttestationPayloadMismatch
+            );
+            sig_bytes = view.signature;
+        } else {
+            require_keys_eq!(
+                ix.program_id,
+                anchor_lang::solana_program::ed25519_program::ID,
+                CausewayError::Ed25519InstructionsMisplaced,
+            );
+            let view = parse_ed25519_instruction(&ix.data)
+                .map_err(|_| error!(CausewayError::Ed25519InstructionsMisplaced))?;
+            let expected_signer = ctx.accounts.vault.operator_set[selected_indices[j]];
+            require!(
+                view.pubkey == expected_signer.as_ref(),
+                CausewayError::OperatorPubkeyMismatch
+            );
+            require!(
+                view.message == payload_hash.as_ref(),
+                CausewayError::AttestationPayloadMismatch
+            );
+            sig_bytes = view.signature;
+        }
         let mut sig_arr = [0u8; 64];
-        sig_arr.copy_from_slice(view.signature);
+        sig_arr.copy_from_slice(sig_bytes);
         operator_attestations[selected_indices[j]] = Some(sig_arr);
     }
 
