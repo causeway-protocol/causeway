@@ -145,6 +145,23 @@ enum Cmd {
         #[arg(long, default_value = "./bootstrap")]
         bootstrap_dir: std::path::PathBuf,
     },
+    /// Drive 5-of-7 threshold ECDSA via the coordinator and submit
+    /// `complete_signing` (ETH audit trail) on Solana. Stops there;
+    /// `broadcast-eth` reads the on-chain sig and ships to anvil.
+    CompleteEth {
+        #[arg(long)]
+        request_id: String,
+        #[arg(long)]
+        user_pubkey: String,
+        #[arg(long, default_value_t = 0b0011111u8)]
+        bitmask: u8,
+        #[arg(long, default_value = "localhost:50090")]
+        coordinator: String,
+        #[arg(long, default_value = "./bootstrap")]
+        bootstrap_dir: std::path::PathBuf,
+        #[arg(long, default_value = "./bootstrap/payer.json")]
+        payer: std::path::PathBuf,
+    },
     /// Submit `tenant_demo::initiate_eth_send` as the user. Builds
     /// the EIP-1559 tx, computes the keccak256 sighash, persists
     /// pending state for `complete-eth`, and submits the on-chain
@@ -383,6 +400,25 @@ async fn main() -> Result<()> {
             let rpc = solana_rpc::SolanaRpc::new(&cfg.solana_rpc_url);
             commands::init_vault_eth::run(&rpc, &cfg.solana_rpc_url, &payer, &bootstrap_dir, epoch)
                 .await?;
+        }
+        Cmd::CompleteEth {
+            request_id,
+            user_pubkey,
+            bitmask,
+            coordinator,
+            bootstrap_dir,
+            payer,
+        } => {
+            commands::complete_eth::run(
+                &bootstrap_dir,
+                &coordinator,
+                &cfg.solana_rpc_url,
+                &payer,
+                &request_id,
+                bitmask,
+                &user_pubkey,
+            )
+            .await?;
         }
         Cmd::InitiateEthSend {
             user_keypair,
