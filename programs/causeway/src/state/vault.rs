@@ -45,7 +45,15 @@ pub struct Vault {
     pub asset: AssetId,
     pub epoch: u32,
     /// 33-byte compressed secp256k1 point. Validated at `initialize_vault`.
+    /// For BTC vaults this is the FROST verifying key. For ETH vaults
+    /// this is the cait-sith ECDSA threshold pubkey.
     pub threshold_pubkey: [u8; 33],
+    /// Per-operator identity pubkeys used in the per-asset attestation
+    /// path. BTC: 32-byte Ed25519 verifying keys for the
+    /// `ed25519_program` sysvar walk. ETH: 20-byte EIP-55 addresses
+    /// padded to 32 bytes (low 20 bytes hold the address, upper 12
+    /// are zero) for the `secp256k1_program` sysvar walk. ZEC-T
+    /// reuses the BTC convention.
     pub operator_set: [Pubkey; N_OP],
     pub k_sig: u8,
     pub n_op: u8,
@@ -54,4 +62,16 @@ pub struct Vault {
     pub paused_reason: Option<PauseReason>,
     pub rotation_drain_commit: Option<RotationDrainCommit>,
     pub created_at: i64,
+}
+
+impl Vault {
+    /// Read the ETH address at operator slot `idx` (returns the 20-byte
+    /// prefix of `operator_set[idx]`). Only meaningful when
+    /// `self.asset == AssetId::Eth`.
+    pub fn eth_operator_address(&self, idx: usize) -> [u8; 20] {
+        let bytes = self.operator_set[idx].to_bytes();
+        let mut out = [0u8; 20];
+        out.copy_from_slice(&bytes[..20]);
+        out
+    }
 }
