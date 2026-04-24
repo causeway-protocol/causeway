@@ -128,6 +128,87 @@ pub mod tenant_demo {
 
         Ok(())
     }
+
+    /// User-facing entrypoint for ETH sends. Same shape as
+    /// `initiate_btc_send` — the user submits the EIP-1559 sighash
+    /// and the tenant program CPIs into Causeway as the per-user
+    /// authority PDA.
+    ///
+    /// Per-user binding is identical to BTC: `derivation_path` MUST
+    /// be exactly `[user.pubkey]` so the wrong wallet cannot spend
+    /// from someone else's vault. Asset byte feeds the
+    /// tenant_authority_pda seed so ETH paths are isolated from BTC
+    /// paths even for the same user pubkey.
+    #[allow(clippy::too_many_arguments)]
+    pub fn initiate_eth_send(
+        ctx: Context<InitiateBtcSend>,
+        request_id: [u8; 32],
+        derivation_path_hash: [u8; 32],
+        derivation_path: Vec<Vec<u8>>,
+        msg_hash: [u8; 32],
+        deadline_slot: u64,
+    ) -> Result<()> {
+        let asset_id_byte = causeway::state::AssetId::Eth.as_byte();
+
+        require_eq!(
+            derivation_path.len(),
+            1,
+            DemoError::DerivationPathMustBeUserPubkey
+        );
+        require!(
+            derivation_path[0].as_slice() == ctx.accounts.user.key().as_ref(),
+            DemoError::DerivationPathMustBeUserPubkey
+        );
+
+        let (expected_pda, bump) =
+            derive_tenant_authority_pda(asset_id_byte, &derivation_path_hash);
+        require_keys_eq!(
+            ctx.accounts.tenant_authority_pda.key(),
+            expected_pda,
+            DemoError::TenantAuthorityPdaMismatch,
+        );
+
+        let req = &mut ctx.accounts.tenant_request;
+        req.bump = ctx.bumps.tenant_request;
+        req.user = ctx.accounts.user.key();
+        req.signing_request = ctx.accounts.signing_request.key();
+        req.created_slot = Clock::get()?.slot;
+
+        let signer_seeds: &[&[&[u8]]] = &[&[
+            TENANT_AUTHORITY_SEED,
+            &[asset_id_byte],
+            derivation_path_hash.as_ref(),
+            &[bump],
+        ]];
+
+        let cpi_accounts = CausewayRequestSigning {
+            signing_request: ctx.accounts.signing_request.to_account_info(),
+            vault: ctx.accounts.vault.to_account_info(),
+            tenant_program: ctx.accounts.tenant_program.to_account_info(),
+            tenant_authority_pda: ctx.accounts.tenant_authority_pda.to_account_info(),
+            rent_payer: ctx.accounts.user.to_account_info(),
+            system_program: ctx.accounts.system_program.to_account_info(),
+        };
+        let cpi_ctx = CpiContext::new_with_signer(
+            ctx.accounts.causeway_program.to_account_info(),
+            cpi_accounts,
+            signer_seeds,
+        );
+
+        causeway::cpi::request_signing(
+            cpi_ctx,
+            request_id,
+            derivation_path_hash,
+            derivation_path,
+            msg_hash,
+            causeway::state::SighashKind::EthEip1559,
+            deadline_slot,
+            false,
+            None,
+        )?;
+
+        Ok(())
+    }
 }
 
 #[error_code]
