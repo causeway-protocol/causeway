@@ -108,6 +108,34 @@ pub fn btc_tx_link(txid: &str, network: &str) -> String {
     }
 }
 
+/// Format an ETH explorer URL for a tx hash. Anvil has no public
+/// explorer — we emit an `eth_getTransactionByHash` curl recipe so the
+/// demo viewer can still inspect the broadcast tx locally.
+pub fn eth_tx_link(tx_hash_hex: &str, eth_rpc_url: &str) -> String {
+    if eth_rpc_url.contains("sepolia") {
+        return format!("https://sepolia.etherscan.io/tx/{}", tx_hash_hex);
+    }
+    if eth_rpc_url.contains("mainnet") || eth_rpc_url.contains("eth.llamarpc") {
+        return format!("https://etherscan.io/tx/{}", tx_hash_hex);
+    }
+    // Local anvil: provide a copy-pasteable curl rather than a dead link.
+    format!(
+        "curl -s -X POST {} -H 'content-type: application/json' --data '{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_getTransactionByHash\",\"params\":[\"{}\"]}}'",
+        eth_rpc_url, tx_hash_hex
+    )
+}
+
+/// Format an ETH address explorer URL.
+pub fn eth_address_link(address_eip55: &str, eth_rpc_url: &str) -> String {
+    if eth_rpc_url.contains("sepolia") {
+        return format!("https://sepolia.etherscan.io/address/{}", address_eip55);
+    }
+    if eth_rpc_url.contains("mainnet") || eth_rpc_url.contains("eth.llamarpc") {
+        return format!("https://etherscan.io/address/{}", address_eip55);
+    }
+    format!("(local anvil) {}", address_eip55)
+}
+
 fn urlencode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {

@@ -161,6 +161,18 @@ pub async fn run(
         ui::dim("(on anvil)")
     ));
     ui::step("tx hash:", &ui::green(&tx_hash_hex));
+    ui::step(
+        "explorer:",
+        &ui::dim(&ui::eth_tx_link(&tx_hash_hex, eth_rpc_url)),
+    );
+    ui::step(
+        "from address:",
+        &ui::dim(&ui::eth_address_link(&pending.vault_address_eip55, eth_rpc_url)),
+    );
+    ui::step(
+        "to address:",
+        &ui::dim(&ui::eth_address_link(&pending.destination_eip55, eth_rpc_url)),
+    );
     println!();
     Ok(())
 }

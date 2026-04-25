@@ -68,6 +68,10 @@ pub async fn run(
     ui::step("signer pubkey:", &ui::cyan(&user.pubkey().to_string()));
     ui::step("vault path pubkey:", &ui::cyan(&path_pubkey.to_string()));
     ui::step("vault eth address:", &ui::bold(&vault_addr_eip55));
+    ui::step(
+        "vault explorer:",
+        &ui::dim(&ui::eth_address_link(&vault_addr_eip55, eth_rpc_url)),
+    );
     ui::step("destination:", destination);
     ui::step("amount (wei):", &amount_wei.to_string());
 
