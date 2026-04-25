@@ -352,6 +352,50 @@ pub fn build_secp256k1_verify_ix(
     }
 }
 
+#[cfg(test)]
+mod secp_size_tests {
+    use super::*;
+
+    #[test]
+    fn secp256k1_verify_ix_size_for_32byte_message_is_128() {
+        // The on-chain `complete_signing` budget assumes each preceding
+        // secp256k1_program verify ix is 128 bytes (1 header + 11
+        // offsets + 64 sig + 20 addr + 32 message). If this changes,
+        // the 5-of-7 transaction size budget needs revisiting because
+        // we ship k_sig of these alongside the complete_signing ix.
+        let addr = [0u8; 20];
+        let sig = [0u8; 64];
+        let msg = [0u8; 32];
+        let ix = build_secp256k1_verify_ix(&addr, &sig, &msg);
+        assert_eq!(ix.data.len(), 128);
+    }
+
+    #[test]
+    fn secp256k1_verify_ix_offsets_layout_is_runtime_compatible() {
+        let addr = [0xAAu8; 20];
+        let sig = [0xBBu8; 64];
+        let msg = [0xCCu8; 32];
+        let ix = build_secp256k1_verify_ix(&addr, &sig, &msg);
+        assert_eq!(ix.data[0], 1u8, "num_signatures");
+        let off = &ix.data[1..12];
+        let signature_offset = u16::from_le_bytes([off[0], off[1]]);
+        assert_eq!(signature_offset, 12);
+        assert_eq!(off[2], u8::MAX, "signature ix index = same");
+        let eth_address_offset = u16::from_le_bytes([off[3], off[4]]);
+        assert_eq!(eth_address_offset, 12 + 64);
+        assert_eq!(off[5], u8::MAX, "eth_address ix index = same");
+        let message_offset = u16::from_le_bytes([off[6], off[7]]);
+        assert_eq!(message_offset, 12 + 64 + 20);
+        let message_size = u16::from_le_bytes([off[8], off[9]]);
+        assert_eq!(message_size, 32);
+        assert_eq!(off[10], u8::MAX, "message ix index = same");
+
+        assert_eq!(&ix.data[12..76], &sig);
+        assert_eq!(&ix.data[76..96], &addr);
+        assert_eq!(&ix.data[96..128], &msg);
+    }
+}
+
 /// Build one Ed25519Program verification instruction. Layout matches
 /// the Solana runtime's expectations and the on-chain
 /// `parse_ed25519_instruction` (16-byte header+offsets, then pubkey,
