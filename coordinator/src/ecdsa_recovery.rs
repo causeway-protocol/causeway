@@ -6,8 +6,16 @@
 //! using that as `v` will be wrong half the time.
 //!
 //! Correct approach: try `v ∈ {0, 1}`; whichever recovers the
-//! expected verifying key is the one to broadcast. This is fast (two
-//! point-recovery operations) and unambiguous.
+//! expected verifying key is the one to broadcast. This is fast
+//! (two point-recovery operations) and unambiguous.
+//!
+//! The recovery byte only matters for the off-chain ETH broadcast
+//! step (alloy needs `(r, s, v)` to assemble the EIP-1559 envelope).
+//! The on-chain Solana audit-trail uses the secp256k1_program
+//! precompile against eth_addresses, which doesn't consume v —
+//! that's why operators sign their I4 attestations against an
+//! `r||s||0` placeholder blob; v is computed coordinator-side
+//! AFTER the operators close their sessions.
 
 use ecdsa::{RecoveryId, Signature};
 use k256::ecdsa::VerifyingKey;
@@ -88,5 +96,47 @@ mod tests {
         let s = [0u8; 32];
         // All-zero pk is invalid; should return None.
         assert!(compute_recovery_byte(&pk_arr, &msg, &r, &s).is_none());
+    }
+
+    #[test]
+    fn covers_both_parity_branches_over_random_keys() {
+        // Generate enough random keypairs that we hit both v=0 and
+        // v=1 with high probability (uniform over the two branches).
+        let mut seen_v0 = false;
+        let mut seen_v1 = false;
+        for _ in 0..32 {
+            let signing_key = EcdsaSigningKey::random(&mut OsRng);
+            let pk = signing_key.verifying_key();
+            let pk_compressed = pk.to_encoded_point(true);
+            let mut pk_arr = [0u8; 33];
+            pk_arr.copy_from_slice(pk_compressed.as_bytes());
+
+            let mut msg_hash = [0u8; 32];
+            let mut h = Sha256::new();
+            h.update(b"causeway:recovery-byte-coverage");
+            h.update((seen_v0 as u8).to_be_bytes());
+            h.update((seen_v1 as u8).to_be_bytes());
+            msg_hash.copy_from_slice(&h.finalize());
+
+            let signature: Signature<Secp256k1> = signing_key.sign_prehash(&msg_hash).unwrap();
+            let bytes = signature.to_bytes();
+            let mut r = [0u8; 32];
+            let mut s = [0u8; 32];
+            r.copy_from_slice(&bytes[..32]);
+            s.copy_from_slice(&bytes[32..]);
+
+            let v = compute_recovery_byte(&pk_arr, &msg_hash, &r, &s).unwrap();
+            if v == 0 {
+                seen_v0 = true;
+            } else {
+                seen_v1 = true;
+            }
+            if seen_v0 && seen_v1 {
+                return;
+            }
+        }
+        // 32 trials × 50/50 chance per branch — failing both means
+        // the function is biased.
+        assert!(seen_v0 && seen_v1, "expected both v=0 and v=1 outcomes");
     }
 }
