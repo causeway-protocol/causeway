@@ -173,6 +173,22 @@ enum Cmd {
         #[arg(long, default_value = "./bootstrap/payer.json")]
         payer: std::path::PathBuf,
     },
+    /// `complete-eth` followed immediately by `broadcast-eth` —
+    /// same flow, shorter to type.
+    CompleteAndBroadcastEth {
+        #[arg(long)]
+        request_id: String,
+        #[arg(long)]
+        user_pubkey: String,
+        #[arg(long, default_value_t = 0b0011111u8)]
+        bitmask: u8,
+        #[arg(long, default_value = "localhost:50090")]
+        coordinator: String,
+        #[arg(long, default_value = "./bootstrap")]
+        bootstrap_dir: std::path::PathBuf,
+        #[arg(long, default_value = "./bootstrap/payer.json")]
+        payer: std::path::PathBuf,
+    },
     /// Submit `tenant_demo::initiate_eth_send` as the user. Builds
     /// the EIP-1559 tx, computes the keccak256 sighash, persists
     /// pending state for `complete-eth`, and submits the on-chain
@@ -441,6 +457,33 @@ async fn main() -> Result<()> {
                 &payer,
                 &request_id,
                 bitmask,
+                &user_pubkey,
+            )
+            .await?;
+        }
+        Cmd::CompleteAndBroadcastEth {
+            request_id,
+            user_pubkey,
+            bitmask,
+            coordinator,
+            bootstrap_dir,
+            payer,
+        } => {
+            commands::complete_eth::run(
+                &bootstrap_dir,
+                &coordinator,
+                &cfg.solana_rpc_url,
+                &payer,
+                &request_id,
+                bitmask,
+                &user_pubkey,
+            )
+            .await?;
+            commands::broadcast_eth::run(
+                &bootstrap_dir,
+                &cfg.eth_rpc_url,
+                &cfg.solana_rpc_url,
+                &request_id,
                 &user_pubkey,
             )
             .await?;
