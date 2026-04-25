@@ -145,6 +145,17 @@ enum Cmd {
         #[arg(long, default_value = "./bootstrap")]
         bootstrap_dir: std::path::PathBuf,
     },
+    /// Read the on-chain SigningRequest, decode `EcdsaRecoverable65`,
+    /// attach to the unsigned EIP-1559 tx from `eth-pending/`, and
+    /// broadcast via anvil/Sepolia.
+    BroadcastEth {
+        #[arg(long)]
+        request_id: String,
+        #[arg(long)]
+        user_pubkey: String,
+        #[arg(long, default_value = "./bootstrap")]
+        bootstrap_dir: std::path::PathBuf,
+    },
     /// Drive 5-of-7 threshold ECDSA via the coordinator and submit
     /// `complete_signing` (ETH audit trail) on Solana. Stops there;
     /// `broadcast-eth` reads the on-chain sig and ships to anvil.
@@ -400,6 +411,20 @@ async fn main() -> Result<()> {
             let rpc = solana_rpc::SolanaRpc::new(&cfg.solana_rpc_url);
             commands::init_vault_eth::run(&rpc, &cfg.solana_rpc_url, &payer, &bootstrap_dir, epoch)
                 .await?;
+        }
+        Cmd::BroadcastEth {
+            request_id,
+            user_pubkey,
+            bootstrap_dir,
+        } => {
+            commands::broadcast_eth::run(
+                &bootstrap_dir,
+                &cfg.eth_rpc_url,
+                &cfg.solana_rpc_url,
+                &request_id,
+                &user_pubkey,
+            )
+            .await?;
         }
         Cmd::CompleteEth {
             request_id,

@@ -4,6 +4,7 @@
 pub mod bootstrap_operators;
 pub mod bootstrap_operators_eth;
 pub mod broadcast;
+pub mod broadcast_eth;
 pub mod complete_eth;
 pub mod eth_address;
 pub mod eth_tx;
