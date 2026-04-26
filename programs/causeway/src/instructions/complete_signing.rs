@@ -252,14 +252,16 @@ pub fn handler(
                 view.eth_address == expected.as_ref(),
                 CausewayError::OperatorPubkeyMismatch
             );
-            // ETH operator-side I4 signs over keccak256(payload_hash);
-            // the precompile has already verified the sig over the
-            // message bytes attached to this ix, so what we check
-            // here is that those message bytes equal what we expect.
-            // We use solana_program::keccak to recompute.
-            let expected_msg = anchor_lang::solana_program::keccak::hash(payload_hash.as_ref());
+            // ETH operator-side I4 signs over keccak256(payload_hash).
+            // The secp256k1 precompile keccak256-hashes the message
+            // bytes attached to this ix BEFORE verifying ECDSA
+            // (libsecp256k1 expects a 32-byte digest), so the message
+            // we attach has to be the raw `payload_hash` — the
+            // precompile then computes keccak(payload_hash) and
+            // verifies the operator's sig over that. If we passed the
+            // pre-keccak value here, the precompile would double-hash.
             require!(
-                view.message == expected_msg.0.as_ref(),
+                view.message == payload_hash.as_ref(),
                 CausewayError::AttestationPayloadMismatch
             );
             sig_bytes = view.signature;

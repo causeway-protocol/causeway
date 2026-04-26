@@ -238,12 +238,20 @@ pub fn parse_secp256k1_instruction(data: &[u8]) -> Result<Secp256k1View<'_>, Sec
     let message_data_size = u16::from_le_bytes([off[8], off[9]]) as usize;
     let message_instruction_index = off[10];
 
-    if signature_instruction_index != SECP256K1_SAME_INSTRUCTION
-        || eth_address_instruction_index != SECP256K1_SAME_INSTRUCTION
-        || message_instruction_index != SECP256K1_SAME_INSTRUCTION
+    // The Solana secp256k1 precompile treats instruction_index as an
+    // absolute tx-position and rejects u8::MAX, so we can't use the
+    // "same instruction" sentinel pattern Ed25519 has. The CLI writes
+    // the actual tx-position of THIS verify ix into all three fields
+    // and points the offsets at this ix's own data. We only enforce
+    // that the three fields agree — if they did differ, the offsets
+    // would be reading from different ixs and the eth_address /
+    // message bytes we extract below wouldn't be from this verify ix.
+    if signature_instruction_index != eth_address_instruction_index
+        || signature_instruction_index != message_instruction_index
     {
         return Err(Secp256k1ParseError::CrossInstructionRefUnsupported);
     }
+    let _ = SECP256K1_SAME_INSTRUCTION;
 
     let signature_end = signature_offset
         .checked_add(64)
