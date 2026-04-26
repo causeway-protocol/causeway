@@ -46,6 +46,9 @@ alloy-primitives = "0.8"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util"] }
+solana-secp256k1-program = "2.2"
+solana-feature-set = "2.2"
+libsecp256k1 = "0.7"
 # eth_full_smoke.rs imports the same crypto primitives as the bin so it
 # can recompute the address derivation inline (binary-only crate, can't
 # extern crate the bin's modules from an integration test).
