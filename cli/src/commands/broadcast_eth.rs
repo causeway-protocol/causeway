@@ -9,7 +9,9 @@ use std::path::Path;
 
 use anyhow::{anyhow, Context, Result};
 use alloy::consensus::{SignableTransaction, TxEip1559};
-use alloy::primitives::{ChainId, Signature, U256};
+#[allow(deprecated)]
+use alloy::primitives::Signature;
+use alloy::primitives::U256;
 use alloy::rlp::Decodable;
 use borsh::BorshDeserialize;
 use solana_client::rpc_client::RpcClient;
@@ -114,15 +116,14 @@ pub async fn run(
     ui::step("v:", &v.to_string());
 
     // Reconstruct the EIP-1559 tx from pending state.
-    let mut unsigned_bytes = hex::decode(&pending.unsigned_rlp_hex)?;
+    let unsigned_bytes = hex::decode(&pending.unsigned_rlp_hex)?;
     // alloy's `encode_for_signing` prepends 0x02; `decode` expects a
     // header without the type byte. Strip the 0x02 prefix.
     if unsigned_bytes.first().copied() != Some(0x02) {
         return Err(anyhow!("unsigned tx hex doesn't start with EIP-1559 prefix"));
     }
     let mut payload = &unsigned_bytes[1..];
-    let mut tx = TxEip1559::decode(&mut payload).context("decode unsigned EIP-1559")?;
-    let _ = (&mut unsigned_bytes,); // keep buffer alive
+    let tx = TxEip1559::decode(&mut payload).context("decode unsigned EIP-1559")?;
 
     // Sanity-check the sighash matches what we signed.
     let sighash = tx.signature_hash();
@@ -137,6 +138,11 @@ pub async fn run(
     let r_uint = U256::from_be_slice(r);
     let s_uint = U256::from_be_slice(s);
     let parity = v != 0;
+    // alloy 0.5 still wants `Signature` (the soon-to-be deprecated
+    // alias) here because `SignableTransaction::into_signed` hasn't
+    // moved to `PrimitiveSignature` yet. The deprecation is acked at
+    // the import site; recheck on the next alloy bump.
+    #[allow(deprecated)]
     let signature = Signature::from_rs_and_parity(r_uint, s_uint, parity)
         .map_err(|e| anyhow!("alloy Signature::from_rs_and_parity: {e}"))?;
     let signed = tx.into_signed(signature);
@@ -173,6 +179,24 @@ pub async fn run(
         "to address:",
         &ui::dim(&ui::eth_address_link(&pending.destination_eip55, eth_rpc_url)),
     );
+
+    // Move the pending file out of the active set so a second
+    // `broadcast-eth` for the same request_id fails fast on
+    // file-not-found rather than re-broadcasting the same tx.
+    let broadcasted_dir = bootstrap_dir.join("eth-broadcasted");
+    std::fs::create_dir_all(&broadcasted_dir)?;
+    let archived = broadcasted_dir.join(format!("{}.json", request_id_hex));
+    if let Err(e) = std::fs::rename(&pending_path, &archived) {
+        ui::warn(&format!(
+            "could not archive pending file {} → {}: {}",
+            pending_path.display(),
+            archived.display(),
+            e
+        ));
+    } else {
+        ui::step("archived:", &ui::dim(&archived.display().to_string()));
+    }
+
     println!();
     Ok(())
 }
