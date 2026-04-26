@@ -137,6 +137,7 @@ pub async fn run(
         tenant_program_id: tenant_id.to_bytes().to_vec(),
         epoch: 1,
         sighash_kind: 3, // EthEip1559
+        tenant_authority_pda: tenant_authority.to_bytes().to_vec(),
     };
     println!();
     println!(
@@ -211,12 +212,7 @@ pub async fn run(
         &[0u8; 32],
         &signature_blob[..signature_len as usize],
     );
-    use sha3::{Digest, Keccak256};
-    let mut keccak = Keccak256::new();
-    keccak.update(payload_hash);
-    let precompile_msg: [u8; 32] = keccak.finalize().into();
     ui::step("I4 payload_hash:", &ui::dim(&hex::encode(payload_hash)));
-    ui::step("keccak(payload):", &ui::dim(&hex::encode(precompile_msg)));
 
     // Sort attestations ascending by participant_index so the
     // operator-side eth_addresses match `vault.operator_set[selected]`
@@ -224,25 +220,39 @@ pub async fn run(
     let mut sorted = resp.attestations.clone();
     sorted.sort_by_key(|a| a.participant_index);
 
+    // The secp256k1 precompile keccak256-hashes its message argument
+    // before verifying ECDSA. We pass `payload_hash` raw — the
+    // precompile recomputes `keccak256(payload_hash)` (which is what
+    // operators actually signed) and verifies. The sig field carries
+    // 65 bytes: r||s||v, where v is the recovery byte ∈ {0,1}.
     let mut secp_ixs = Vec::with_capacity(5);
-    for entry in &sorted {
+    for (i, entry) in sorted.iter().enumerate() {
         if entry.eth_address.len() != 20 {
             return Err(anyhow!(
                 "operator returned eth_address of {} bytes",
                 entry.eth_address.len()
             ));
         }
-        if entry.ed25519_signature.len() != 64 {
+        if entry.ed25519_signature.len() != 65 {
             return Err(anyhow!(
-                "operator returned signature of {} bytes",
+                "operator returned signature of {} bytes (need 65 = r||s||v)",
                 entry.ed25519_signature.len()
             ));
         }
         let mut addr = [0u8; 20];
         addr.copy_from_slice(&entry.eth_address);
         let mut sig = [0u8; 64];
-        sig.copy_from_slice(&entry.ed25519_signature);
-        secp_ixs.push(build_secp256k1_verify_ix(&addr, &sig, &precompile_msg));
+        sig.copy_from_slice(&entry.ed25519_signature[..64]);
+        let recid = entry.ed25519_signature[64];
+        // tx layout will be: [secp_0, secp_1, ..., secp_{k_sig-1},
+        // complete_signing]. So the tx-index of the i-th secp ix is i.
+        secp_ixs.push(build_secp256k1_verify_ix(
+            &addr,
+            &sig,
+            recid,
+            &payload_hash,
+            i as u8,
+        ));
     }
     if secp_ixs.len() != 5 {
         return Err(anyhow!(

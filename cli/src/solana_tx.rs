@@ -303,46 +303,64 @@ pub fn secp256k1_program_id() -> Pubkey {
 
 /// Build one secp256k1_program verification instruction.
 ///
-/// Layout (matches the Solana runtime + the on-chain
-/// `parse_secp256k1_instruction`):
+/// Layout (matches Solana's reference
+/// `new_secp256k1_instruction_with_signature` and the on-chain
+/// precompile `verify` parser):
 ///
 ///   byte 0:    num_signatures (u8) = 1
-///   bytes 1..12: SecpSignatureOffsets (11 bytes; u8 instruction
-///                indices, u16 LE offsets and sizes)
-///   bytes 12.. : payload (signature 64, eth_address 20, message N)
+///   bytes 1..12: SecpSignatureOffsets (11 bytes)
+///       signature_offset             u16 LE
+///       signature_instruction_index  u8   (= tx_index of THIS ix)
+///       eth_address_offset           u16 LE
+///       eth_address_instruction_index u8  (= tx_index of THIS ix)
+///       message_data_offset          u16 LE
+///       message_data_size            u16 LE
+///       message_instruction_index    u8   (= tx_index of THIS ix)
+///   bytes 12.. : payload — `eth_address (20) | sig (64) | v (1) | message (N)`
 ///
-/// CLI emits k_sig of these immediately before
-/// `complete_signing` for ETH-asset vaults.
+/// The precompile keccak256-hashes `message` before verifying ECDSA,
+/// so the caller passes a 32-byte digest as `message` and the
+/// signature must be over `keccak256(message)`.
+///
+/// `tx_index` MUST be the position this Instruction will occupy in
+/// the assembled transaction. The Solana runtime rejects `u8::MAX`
+/// as out-of-bounds, so the previous "same instruction" sentinel
+/// pattern (used by Ed25519) does NOT work for secp256k1.
 pub fn build_secp256k1_verify_ix(
     eth_address: &[u8; 20],
     signature: &[u8; 64],
+    recovery_id: u8,
     message: &[u8],
+    tx_index: u8,
 ) -> Instruction {
-    const SAME_INSTRUCTION: u8 = u8::MAX;
     const HEADER_LEN: usize = 1;
     const OFFSETS_LEN: usize = 11;
     const ADDR_LEN: usize = 20;
     const SIG_LEN: usize = 64;
+    const RECID_LEN: usize = 1;
 
     let mut data =
-        Vec::with_capacity(HEADER_LEN + OFFSETS_LEN + SIG_LEN + ADDR_LEN + message.len());
+        Vec::with_capacity(HEADER_LEN + OFFSETS_LEN + ADDR_LEN + SIG_LEN + RECID_LEN + message.len());
     data.push(1u8); // num_signatures
 
-    // Layout the payload after the 12-byte preamble: signature (64)
-    // first, then eth_address (20), then message.
-    let signature_offset = (HEADER_LEN + OFFSETS_LEN) as u16;
-    let eth_address_offset = signature_offset + SIG_LEN as u16;
-    let message_offset = eth_address_offset + ADDR_LEN as u16;
+    // Reference layout: address first, then sig+v, then message.
+    let eth_address_offset = (HEADER_LEN + OFFSETS_LEN) as u16;
+    let signature_offset = eth_address_offset + ADDR_LEN as u16;
+    // recovery_id sits in `signature_instruction[sig_offset+64]`, so
+    // `message` follows the recovery_id byte.
+    let message_offset = signature_offset + SIG_LEN as u16 + RECID_LEN as u16;
+
     data.extend_from_slice(&signature_offset.to_le_bytes());
-    data.push(SAME_INSTRUCTION);
+    data.push(tx_index);
     data.extend_from_slice(&eth_address_offset.to_le_bytes());
-    data.push(SAME_INSTRUCTION);
+    data.push(tx_index);
     data.extend_from_slice(&message_offset.to_le_bytes());
     data.extend_from_slice(&(message.len() as u16).to_le_bytes());
-    data.push(SAME_INSTRUCTION);
+    data.push(tx_index);
 
-    data.extend_from_slice(signature);
     data.extend_from_slice(eth_address);
+    data.extend_from_slice(signature);
+    data.push(recovery_id);
     data.extend_from_slice(message);
 
     Instruction {
@@ -357,17 +375,16 @@ mod secp_size_tests {
     use super::*;
 
     #[test]
-    fn secp256k1_verify_ix_size_for_32byte_message_is_128() {
-        // The on-chain `complete_signing` budget assumes each preceding
-        // secp256k1_program verify ix is 128 bytes (1 header + 11
-        // offsets + 64 sig + 20 addr + 32 message). If this changes,
-        // the 5-of-7 transaction size budget needs revisiting because
-        // we ship k_sig of these alongside the complete_signing ix.
+    fn secp256k1_verify_ix_size_for_32byte_message_is_129() {
+        // 1 header + 11 offsets + 20 addr + 64 sig + 1 recovery_id +
+        // 32 message = 129 bytes. If this layout changes, the 5-of-7
+        // transaction size budget needs revisiting because we ship
+        // k_sig of these alongside the complete_signing ix.
         let addr = [0u8; 20];
         let sig = [0u8; 64];
         let msg = [0u8; 32];
-        let ix = build_secp256k1_verify_ix(&addr, &sig, &msg);
-        assert_eq!(ix.data.len(), 128);
+        let ix = build_secp256k1_verify_ix(&addr, &sig, 0, &msg, 0);
+        assert_eq!(ix.data.len(), 129);
     }
 
     #[test]
@@ -375,24 +392,29 @@ mod secp_size_tests {
         let addr = [0xAAu8; 20];
         let sig = [0xBBu8; 64];
         let msg = [0xCCu8; 32];
-        let ix = build_secp256k1_verify_ix(&addr, &sig, &msg);
+        let recid = 1u8;
+        let tx_index = 3u8;
+        let ix = build_secp256k1_verify_ix(&addr, &sig, recid, &msg, tx_index);
         assert_eq!(ix.data[0], 1u8, "num_signatures");
         let off = &ix.data[1..12];
         let signature_offset = u16::from_le_bytes([off[0], off[1]]);
-        assert_eq!(signature_offset, 12);
-        assert_eq!(off[2], u8::MAX, "signature ix index = same");
+        // eth_address (20) sits first at offset 12, signature (64) at 12+20=32.
+        assert_eq!(signature_offset, 32);
+        assert_eq!(off[2], tx_index, "signature_instruction_index = tx_index");
         let eth_address_offset = u16::from_le_bytes([off[3], off[4]]);
-        assert_eq!(eth_address_offset, 12 + 64);
-        assert_eq!(off[5], u8::MAX, "eth_address ix index = same");
+        assert_eq!(eth_address_offset, 12);
+        assert_eq!(off[5], tx_index, "eth_address_instruction_index = tx_index");
         let message_offset = u16::from_le_bytes([off[6], off[7]]);
-        assert_eq!(message_offset, 12 + 64 + 20);
+        // message comes after sig (64) + recovery_id (1).
+        assert_eq!(message_offset, 32 + 64 + 1);
         let message_size = u16::from_le_bytes([off[8], off[9]]);
         assert_eq!(message_size, 32);
-        assert_eq!(off[10], u8::MAX, "message ix index = same");
+        assert_eq!(off[10], tx_index, "message_instruction_index = tx_index");
 
-        assert_eq!(&ix.data[12..76], &sig);
-        assert_eq!(&ix.data[76..96], &addr);
-        assert_eq!(&ix.data[96..128], &msg);
+        assert_eq!(&ix.data[12..32], &addr);
+        assert_eq!(&ix.data[32..96], &sig);
+        assert_eq!(ix.data[96], recid, "recovery_id byte at sig_end");
+        assert_eq!(&ix.data[97..129], &msg);
     }
 }
 
