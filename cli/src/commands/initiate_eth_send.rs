@@ -87,12 +87,17 @@ pub async fn run(
         .await
         .context("eth_getTransactionCount")?;
     let gas_limit: u64 = 21_000;
-    // Anvil exposes a stable base fee; we use a generous priority
-    // fee on top so the tx confirms in the next block. For Sepolia
-    // these would come from `eth_feeHistory` — out of demo scope.
-    let max_priority_fee_per_gas: u128 = 2_000_000_000; // 2 gwei
-    let base_fee: u128 = 1_500_000_000; // 1.5 gwei (anvil-typical)
-    let max_fee_per_gas: u128 = base_fee + max_priority_fee_per_gas;
+    // Pull base + priority fees from `eth_feeHistory` via the alloy
+    // helper. This works against anvil (which still serves
+    // `eth_feeHistory` even on a flat fee market) and Sepolia/mainnet
+    // where the base fee actually moves. The estimator floors the
+    // priority tip at a 1-gwei minimum, which is fine for a demo.
+    let fee_estimate = provider
+        .estimate_eip1559_fees(None)
+        .await
+        .context("eth_feeHistory / estimate_eip1559_fees")?;
+    let max_fee_per_gas: u128 = fee_estimate.max_fee_per_gas;
+    let max_priority_fee_per_gas: u128 = fee_estimate.max_priority_fee_per_gas;
 
     let plan = EthSendPlan {
         from: from_addr,
@@ -112,6 +117,14 @@ pub async fn run(
     ui::step("chain_id:", &chain_id.to_string());
     ui::step("nonce:", &nonce.to_string());
     ui::step("gas_limit:", &gas_limit.to_string());
+    ui::step(
+        "max fee/gas (gwei):",
+        &format!("{:.3}", max_fee_per_gas as f64 / 1e9),
+    );
+    ui::step(
+        "tip/gas (gwei):",
+        &format!("{:.3}", max_priority_fee_per_gas as f64 / 1e9),
+    );
     ui::step("eip1559 sighash:", &hex::encode(sighash));
 
     // Persist pending state. Mix a nanos-since-epoch into request_id
