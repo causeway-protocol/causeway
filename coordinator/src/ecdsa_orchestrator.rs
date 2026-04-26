@@ -49,7 +49,9 @@ pub struct EcdsaSigningOutcome {
 pub struct EcdsaOperatorAttestation {
     pub participant_index: u32,
     pub eth_address: [u8; 20],
-    pub attestation_signature: [u8; 64],
+    /// 65 bytes: r||s||v. The trailing v is the recovery byte the
+    /// secp256k1 precompile reads from `signature_instruction[sig_end]`.
+    pub attestation_signature: [u8; 65],
     pub identity_pubkey: [u8; 32],
 }
 
@@ -71,6 +73,23 @@ pub struct EcdsaOrchestratorInputs<'a> {
     /// (compressed). Operators receive this in OpenSignSession and
     /// reject the request if their own computation disagrees.
     pub tweaked_pubkey_compressed: &'a [u8; 33],
+    /// SigningRequest PDA on Solana — needed by operators to compute
+    /// the I4 payload_hash exactly as the on-chain handler will, so
+    /// the secp256k1 precompile recovers each operator's address from
+    /// `(sig, keccak(payload_hash))`.
+    pub signing_request_pda: &'a [u8; 32],
+    /// Tenant authority PDA (derived from tenant_program_id, asset
+    /// byte, derivation_path_hash) — equals
+    /// `signing_request.tenant` on-chain.
+    pub tenant_authority_pda: &'a [u8; 32],
+    /// SHA-256 of the canonical derivation-path encoding — equals
+    /// `signing_request.derivation_path_hash` on-chain.
+    pub derivation_path_hash: &'a [u8; 32],
+    /// keccak256(rlp(eip1559_tx)) — equals
+    /// `signing_request.sighash_to_sign` on-chain. Same value as
+    /// `msg_hash` for ETH today; the field is duplicated to keep the
+    /// I4 wiring explicit.
+    pub sighash_to_sign: &'a [u8; 32],
 }
 
 pub async fn run_ecdsa_signing_round(inputs: EcdsaOrchestratorInputs<'_>) -> Result<EcdsaSigningOutcome> {
@@ -94,8 +113,12 @@ pub async fn run_ecdsa_signing_round(inputs: EcdsaOrchestratorInputs<'_>) -> Res
             .connect()
             .await
             .with_context(|| format!("connect operator {op_idx}"))?;
-        // 1-based participant index in the FROST/cait-sith convention.
-        let participant_index = (op_idx as u32) + 1;
+        // 0-based participant index — matches what
+        // bootstrap-operators-eth writes into operator-{i}.json's
+        // participant_index field, which is the cait-sith Participant
+        // id from `Participant::from(i as u32)` during DKG. The
+        // FROST-side BTC pipeline uses 1-based ids; ECDSA differs.
+        let participant_index = op_idx as u32;
         clients.push((participant_index, OperatorEcdsaClient::new(channel)));
     }
 
@@ -169,14 +192,31 @@ pub async fn run_ecdsa_signing_round(inputs: EcdsaOrchestratorInputs<'_>) -> Res
     let mut sig_r: Option<[u8; 32]> = None;
     let mut sig_s: Option<[u8; 32]> = None;
     for (participant_index, client) in clients.iter_mut() {
+        // Canonical round_id matches what the on-chain handler will
+        // recompute and what the CLI uses for its payload_hash —
+        // anything else makes the operator sign over a different blob
+        // than the precompile verifies against.
+        let participating_bools = bitmask_to_bools(inputs.participating_bitmask);
+        let canonical_round_id = crate::dispatch::compute_round_id(
+            inputs.signing_request_pda,
+            inputs.attempt_index,
+            &participating_bools,
+            inputs.sighash_to_sign,
+            inputs.derivation_path_hash,
+        );
         let req = CloseRequest {
             session_id: Some(SessionId {
                 bytes: inputs.session_id.to_vec(),
             }),
-            recovery_byte: 0, // placeholder; recomputed in a follow-up commit
-            round_id: inputs.session_id.to_vec(),
+            recovery_byte: 0, // operator computes v locally
+            round_id: canonical_round_id.to_vec(),
             attempt_index: inputs.attempt_index as u32,
             participating_bitmask: inputs.participating_bitmask as u32,
+            signing_request_pda: inputs.signing_request_pda.to_vec(),
+            vault_pda: inputs.vault.to_vec(),
+            tenant_authority_pda: inputs.tenant_authority_pda.to_vec(),
+            derivation_path_hash: inputs.derivation_path_hash.to_vec(),
+            sighash_to_sign: inputs.sighash_to_sign.to_vec(),
         };
         let resp = client
             .close_session(req)
@@ -211,9 +251,12 @@ pub async fn run_ecdsa_signing_round(inputs: EcdsaOrchestratorInputs<'_>) -> Res
             return Err(anyhow!("operator returned bad eth_address length"));
         }
         eth_addr.copy_from_slice(&resp.operator_eth_address);
-        let mut att = [0u8; 64];
-        if resp.operator_attestation.len() != 64 {
-            return Err(anyhow!("operator returned bad attestation length"));
+        let mut att = [0u8; 65];
+        if resp.operator_attestation.len() != 65 {
+            return Err(anyhow!(
+                "operator returned bad attestation length: {} (need 65 = r||s||v)",
+                resp.operator_attestation.len()
+            ));
         }
         att.copy_from_slice(&resp.operator_attestation);
         let mut id_pk = [0u8; 32];
@@ -337,6 +380,14 @@ fn bitmask_to_participants(byte: u8) -> Vec<u32> {
         if byte & (1u8 << i) != 0 {
             out.push(i);
         }
+    }
+    out
+}
+
+fn bitmask_to_bools(byte: u8) -> [bool; 7] {
+    let mut out = [false; 7];
+    for i in 0..7 {
+        out[i] = (byte & (1 << i)) != 0;
     }
     out
 }
