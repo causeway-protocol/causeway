@@ -97,6 +97,18 @@ enum Cmd {
         #[arg(long, default_value = "./bootstrap")]
         output_dir: std::path::PathBuf,
     },
+    /// Run cait-sith ZEC-T DKG + write per-operator ECDSA share files
+    /// and secp256k1 identity files. Same shape as the ETH bootstrap;
+    /// distinct files (`zec-shares/`, `zec-identities/`) so ZEC keys
+    /// rotate independently.
+    BootstrapOperatorsZec {
+        #[arg(long, default_value = "ZecT")]
+        asset: String,
+        #[arg(long, default_value_t = 1)]
+        epoch: u32,
+        #[arg(long, default_value = "./bootstrap")]
+        output_dir: std::path::PathBuf,
+    },
     /// Drive a signing round through the coordinator and print the
     /// resulting BIP-340 signature. Requires the coordinator daemon to
     /// be reachable at `--coordinator`.
@@ -422,6 +434,9 @@ async fn main() -> Result<()> {
         }
         Cmd::BootstrapOperatorsEth { asset, epoch, output_dir } => {
             commands::bootstrap_operators_eth::run(&asset, epoch, &output_dir)?;
+        }
+        Cmd::BootstrapOperatorsZec { asset, epoch, output_dir } => {
+            commands::bootstrap_operators_zec::run(&asset, epoch, &output_dir)?;
         }
         Cmd::CoordinateSign { path, bitmask, sighash, coordinator, verify_bootstrap_dir } => {
             commands::coordinate_sign::run(
