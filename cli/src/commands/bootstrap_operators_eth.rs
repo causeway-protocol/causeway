@@ -80,8 +80,13 @@ pub fn run(asset: &str, epoch: u32, output_dir: &Path) -> Result<()> {
                 ))
             })
             .collect::<Result<Vec<_>>>()?;
-    let outputs: Vec<(Participant, KeygenOutput<Secp256k1>)> =
+    let mut outputs: Vec<(Participant, KeygenOutput<Secp256k1>)> =
         run_protocol(protos).map_err(|e| anyhow::anyhow!("dkg: {e:?}"))?;
+    // run_protocol returns outputs in protocol-execution order (the
+    // first participant whose state went DONE comes first). We need a
+    // stable mapping operator-{i} → participant-{i}, so sort by
+    // participant id before assigning slots.
+    outputs.sort_by_key(|(p, _)| u32::from(*p));
     let group_pk = outputs[0].1.public_key;
     let group_pk_compressed = encode_compressed(&group_pk);
 
@@ -196,6 +201,9 @@ fn eth_address_from_pubkey(pk: &k256::PublicKey) -> [u8; 20] {
 }
 
 fn participant_to_u16(p: &Participant) -> u16 {
-    let bytes = p.bytes();
-    u32::from_be_bytes(bytes) as u16
+    // `Participant::bytes()` is little-endian over the underlying u32;
+    // `u32::from_be_bytes` then would read those LE bytes in BE order
+    // and silently zero out small ids — bug from M1.1 bringup.
+    // The clean conversion is via `u32::from(p)`.
+    u32::from(*p) as u16
 }
