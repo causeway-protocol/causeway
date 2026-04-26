@@ -58,6 +58,28 @@ impl Config {
     }
 }
 
+/// Map a `--network` flag value to an ETH RPC URL.
+///
+/// `anvil` (and the empty string) → use the env-driven default
+/// already in `Config.eth_rpc_url`. `sepolia` resolves to a public
+/// Sepolia endpoint unless `CAUSEWAY_SEPOLIA_RPC_URL` is set.
+/// `mainnet` resolves to the same shape via `CAUSEWAY_MAINNET_RPC_URL`.
+/// Any other value is treated as a literal URL so `--network
+/// http://my-fork:8545` works.
+pub fn resolve_eth_rpc_url(network: &str, default_url: &str) -> String {
+    match network.trim() {
+        "" | "anvil" | "local" => default_url.to_string(),
+        "sepolia" => std::env::var("CAUSEWAY_SEPOLIA_RPC_URL")
+            .unwrap_or_else(|_| "https://ethereum-sepolia-rpc.publicnode.com".to_string()),
+        "mainnet" => std::env::var("CAUSEWAY_MAINNET_RPC_URL")
+            .unwrap_or_else(|_| "https://eth.llamarpc.com".to_string()),
+        url if url.starts_with("http://") || url.starts_with("https://") => url.to_string(),
+        other => panic!(
+            "unknown --network value '{other}'; expected anvil|sepolia|mainnet|<http(s) url>"
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,6 +112,43 @@ mod tests {
         assert_eq!(cfg.operator_endpoints.len(), 7);
         assert_eq!(cfg.operator_endpoints[0], "localhost:50051");
         assert_eq!(cfg.operator_endpoints[6], "localhost:50057");
+    }
+
+    #[test]
+    fn resolve_eth_rpc_url_defaults_to_anvil() {
+        let _lock = env_lock();
+        std::env::remove_var("CAUSEWAY_SEPOLIA_RPC_URL");
+        std::env::remove_var("CAUSEWAY_MAINNET_RPC_URL");
+        assert_eq!(
+            resolve_eth_rpc_url("anvil", "http://localhost:8545"),
+            "http://localhost:8545"
+        );
+        assert_eq!(
+            resolve_eth_rpc_url("", "http://localhost:8545"),
+            "http://localhost:8545"
+        );
+    }
+
+    #[test]
+    fn resolve_eth_rpc_url_sepolia_uses_env_or_default() {
+        let _lock = env_lock();
+        std::env::remove_var("CAUSEWAY_SEPOLIA_RPC_URL");
+        let url = resolve_eth_rpc_url("sepolia", "http://localhost:8545");
+        assert!(
+            url.contains("sepolia"),
+            "expected sepolia in URL, got {url}"
+        );
+        std::env::set_var("CAUSEWAY_SEPOLIA_RPC_URL", "https://my-sepolia.example/rpc");
+        let url = resolve_eth_rpc_url("sepolia", "http://localhost:8545");
+        assert_eq!(url, "https://my-sepolia.example/rpc");
+        std::env::remove_var("CAUSEWAY_SEPOLIA_RPC_URL");
+    }
+
+    #[test]
+    fn resolve_eth_rpc_url_passes_through_literal_urls() {
+        let _lock = env_lock();
+        let url = resolve_eth_rpc_url("https://forked.example/rpc", "http://localhost:8545");
+        assert_eq!(url, "https://forked.example/rpc");
     }
 
     #[test]

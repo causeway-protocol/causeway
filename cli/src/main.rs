@@ -155,6 +155,11 @@ enum Cmd {
         user_pubkey: String,
         #[arg(long, default_value = "./bootstrap")]
         bootstrap_dir: std::path::PathBuf,
+        /// `anvil` (default), `sepolia`, `mainnet`, or any literal
+        /// `http(s)://` URL. Sepolia/mainnet read
+        /// `CAUSEWAY_{SEPOLIA,MAINNET}_RPC_URL` if set.
+        #[arg(long, default_value = "anvil")]
+        network: String,
     },
     /// Drive 5-of-7 threshold ECDSA via the coordinator and submit
     /// `complete_signing` (ETH audit trail) on Solana. Stops there;
@@ -188,6 +193,9 @@ enum Cmd {
         bootstrap_dir: std::path::PathBuf,
         #[arg(long, default_value = "./bootstrap/payer.json")]
         payer: std::path::PathBuf,
+        /// `anvil` (default), `sepolia`, `mainnet`, or literal URL.
+        #[arg(long, default_value = "anvil")]
+        network: String,
     },
     /// Submit `tenant_demo::initiate_eth_send` as the user. Builds
     /// the EIP-1559 tx, computes the keccak256 sighash, persists
@@ -209,6 +217,9 @@ enum Cmd {
         /// Negative-test escape hatch — same as BTC's flag.
         #[arg(long)]
         spoof_path_pubkey: Option<String>,
+        /// `anvil` (default), `sepolia`, `mainnet`, or literal URL.
+        #[arg(long, default_value = "anvil")]
+        network: String,
     },
     /// Print the per-user BTC vault address. Each user gets a distinct
     /// address keyed on their Solana pubkey via the Causeway tenant
@@ -432,10 +443,12 @@ async fn main() -> Result<()> {
             request_id,
             user_pubkey,
             bootstrap_dir,
+            network,
         } => {
+            let eth_url = config::resolve_eth_rpc_url(&network, &cfg.eth_rpc_url);
             commands::broadcast_eth::run(
                 &bootstrap_dir,
-                &cfg.eth_rpc_url,
+                &eth_url,
                 &cfg.solana_rpc_url,
                 &request_id,
                 &user_pubkey,
@@ -468,7 +481,9 @@ async fn main() -> Result<()> {
             coordinator,
             bootstrap_dir,
             payer,
+            network,
         } => {
+            let eth_url = config::resolve_eth_rpc_url(&network, &cfg.eth_rpc_url);
             commands::complete_eth::run(
                 &bootstrap_dir,
                 &coordinator,
@@ -481,7 +496,7 @@ async fn main() -> Result<()> {
             .await?;
             commands::broadcast_eth::run(
                 &bootstrap_dir,
-                &cfg.eth_rpc_url,
+                &eth_url,
                 &cfg.solana_rpc_url,
                 &request_id,
                 &user_pubkey,
@@ -496,7 +511,9 @@ async fn main() -> Result<()> {
             deadline_slots,
             bootstrap_dir,
             spoof_path_pubkey,
+            network,
         } => {
+            let eth_url = config::resolve_eth_rpc_url(&network, &cfg.eth_rpc_url);
             let target = spoof_path_pubkey
                 .as_deref()
                 .map(|s| s.parse::<solana_sdk::pubkey::Pubkey>())
@@ -506,7 +523,7 @@ async fn main() -> Result<()> {
                 .context("parse --amount-wei")?;
             commands::initiate_eth_send::run(
                 &bootstrap_dir,
-                &cfg.eth_rpc_url,
+                &eth_url,
                 &cfg.solana_rpc_url,
                 &user_keypair,
                 &fee_payer,
