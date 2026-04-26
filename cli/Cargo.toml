@@ -43,6 +43,12 @@ rand_core = "0.6"
 alloy = { version = "0.5", features = ["consensus", "providers", "rpc-types-eth", "transport-http", "network", "rlp"] }
 alloy-rlp = "0.3"
 alloy-primitives = "0.8"
+# ZEC-T (M1.2). Do NOT pin zcash_protocol directly — the
+# transitive `core2 = "^0.3"` is yanked at the version zcash_protocol
+# 0.6 wants. zcash_primitives 0.27 picks a working transitive.
+zcash_primitives = "0.27"
+zcash_transparent = "0.7"
+ripemd = "0.1"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util"] }

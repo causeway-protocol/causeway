@@ -135,6 +135,18 @@ enum Cmd {
         #[arg(long, default_value = "anvil")]
         network: String,
     },
+    /// Print the per-user transparent ZEC vault address
+    /// (`tm…` testnet, `t1…` mainnet). Each Solana user gets a
+    /// distinct address via the Causeway tenant tweak with asset
+    /// byte = 0x02. No on-chain action.
+    OpenVaultZec {
+        #[arg(long)]
+        user_keypair: std::path::PathBuf,
+        #[arg(long, default_value = "./bootstrap")]
+        bootstrap_dir: std::path::PathBuf,
+        #[arg(long, default_value = "testnet")]
+        network: String,
+    },
     /// Submit `initialize_vault` for an ETH vault (asset=Eth).
     /// Reads `bootstrap/roster-eth.json` and `public-key-eth.hex`.
     InitVaultEth {
@@ -433,6 +445,9 @@ async fn main() -> Result<()> {
         }
         Cmd::OpenVaultEth { user_keypair, bootstrap_dir, network } => {
             commands::open_vault_eth::run(&bootstrap_dir, &user_keypair, &network)?;
+        }
+        Cmd::OpenVaultZec { user_keypair, bootstrap_dir, network } => {
+            commands::open_vault_zec::run(&bootstrap_dir, &user_keypair, &network)?;
         }
         Cmd::InitVaultEth { epoch, payer, bootstrap_dir } => {
             let rpc = solana_rpc::SolanaRpc::new(&cfg.solana_rpc_url);
