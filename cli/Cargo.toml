@@ -46,6 +46,15 @@ alloy-primitives = "0.8"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util"] }
+# eth_full_smoke.rs imports the same crypto primitives as the bin so it
+# can recompute the address derivation inline (binary-only crate, can't
+# extern crate the bin's modules from an integration test).
+k256 = { version = "0.13", features = ["arithmetic", "ecdsa"] }
+sha2 = "0.10"
+sha3 = "0.10"
+hex = "0.4"
+bs58 = "0.5"
+alloy = { version = "0.5", features = ["consensus", "rpc-types-eth", "network", "rlp", "k256"] }
 
 [build-dependencies]
 tonic-build = "0.12"
