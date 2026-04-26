@@ -23,27 +23,32 @@ use k256::Secp256k1;
 use sha3::{Digest, Keccak256};
 
 /// Sign the I4 payload hash with the operator's secp256k1 ETH
-/// identity. Returns (r, s) — the precompile expects 64 bytes; the
-/// operator-side caller pairs this with the operator's 20-byte ETH
-/// address derived from the same secret.
+/// identity. Returns 65 bytes: `r || s || v` — the secp256k1 precompile
+/// reads `recovery_id` as the byte directly after the 64-byte sig, so
+/// we ship them concatenated. The CLI splits these back out before
+/// embedding in the precompile ix.
 pub fn sign_eth_attestation(
     eth_secret: &k256::SecretKey,
     inputs: &AttestationInputs<'_>,
-) -> [u8; 64] {
-    use ecdsa::signature::hazmat::PrehashSigner;
+) -> [u8; 65] {
     let payload_hash = build_payload_hash(inputs);
-    // The secp256k1 precompile uses the message bytes directly (it
-    // hashes them with keccak256 internally). To match what the
-    // precompile will verify, we hash the I4 payload with keccak256
-    // here too, then sign that prehash.
+    // The secp256k1 precompile keccak256-hashes its message argument
+    // before verifying ECDSA. So the operator signs over
+    // `keccak256(payload_hash)` and the CLI passes `payload_hash`
+    // (raw) as the precompile's message — the precompile keccaks it
+    // back into what we signed.
     let keccak_msg = keccak256(&payload_hash);
+
     let signing_key: EcdsaSigningKey<Secp256k1> = EcdsaSigningKey::from(eth_secret);
-    let signature: ecdsa::Signature<Secp256k1> = signing_key
-        .sign_prehash(&keccak_msg)
-        .expect("sign_prehash on a 32-byte input never fails");
-    let bytes = signature.to_bytes();
-    let mut out = [0u8; 64];
-    out.copy_from_slice(bytes.as_slice());
+    let (sig, recid) = signing_key
+        .sign_prehash_recoverable(&keccak_msg)
+        .expect("sign_prehash_recoverable on a 32-byte input never fails");
+    let sig_bytes = sig.to_bytes();
+    let recid_byte = recid.to_byte();
+
+    let mut out = [0u8; 65];
+    out[..64].copy_from_slice(sig_bytes.as_slice());
+    out[64] = recid_byte;
     out
 }
 

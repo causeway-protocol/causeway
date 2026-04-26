@@ -149,6 +149,7 @@ impl CoordinatorControl for ControlService {
         let path_hash = arr32(&req.derivation_path_hash, "derivation_path_hash")?;
         let vault = arr32(&req.vault, "vault")?;
         let tenant_program_id = arr32(&req.tenant_program_id, "tenant_program_id")?;
+        let tenant_authority_pda = arr32(&req.tenant_authority_pda, "tenant_authority_pda")?;
 
         if req.attempt_index > u8::MAX as u32 {
             return Err(Status::invalid_argument("attempt_index out of range"));
@@ -171,6 +172,7 @@ impl CoordinatorControl for ControlService {
         // state.
         let session_id = pda;
 
+        let _ = tenant_authority_pda; // unused for now; on-chain stores tenant_program_id
         let inputs = EcdsaOrchestratorInputs {
             session_id,
             vault: &vault,
@@ -182,6 +184,15 @@ impl CoordinatorControl for ControlService {
             msg_hash: &msg_hash,
             endpoints: &self.operator_endpoints,
             tweaked_pubkey_compressed: &tweaked_pk,
+            signing_request_pda: &pda,
+            // I4 payload uses `signing_request.tenant` which is the
+            // tenant_program ID (see programs/causeway/src/instructions/
+            // request_signing.rs: `tenant: ctx.accounts.tenant_program.key()`).
+            // The proto field is named `tenant_authority_pda` for
+            // historical reasons but carries tenant_program_id.
+            tenant_authority_pda: &tenant_program_id,
+            derivation_path_hash: &path_hash,
+            sighash_to_sign: &msg_hash,
         };
 
         let outcome = match ecdsa_orchestrator::run_ecdsa_signing_round(inputs).await {

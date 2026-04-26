@@ -96,7 +96,7 @@ message CloseRequest {
   SessionId session_id = 1;
   // After aggregation, the coordinator hands back the recovery byte
   // it computed via verification trial. Operator includes (r,s,v) in
-  // the I4 payload so the on-chain `complete_signing_eth` Ed25519
+  // the I4 payload so the on-chain `complete_signing` precompile
   // sysvar walk binds to the exact bytes the secp256k1 precompile
   // will verify.
   uint32 recovery_byte = 2;
@@ -104,6 +104,18 @@ message CloseRequest {
   bytes round_id = 3;                     // 32 bytes
   uint32 attempt_index = 4;
   uint32 participating_bitmask = 5;
+  // I4 payload-binding fields. The operator must compute the FULL I4
+  // payload hash (matching what the on-chain handler recomputes) and
+  // sign over `keccak256(payload_hash)`. If we sign over a placeholder
+  // here, the secp256k1 precompile recovers a different pubkey from
+  // the (sig, real_payload_hash) pair and rejects with
+  // InvalidSignature. Coordinator fills these from the on-chain
+  // SigningRequest fields it already knows.
+  bytes signing_request_pda = 6;          // 32 bytes
+  bytes vault_pda = 7;                    // 32 bytes
+  bytes tenant_authority_pda = 8;         // 32 bytes
+  bytes derivation_path_hash = 9;         // 32 bytes
+  bytes sighash_to_sign = 10;             // 32 bytes (eip1559 sighash)
 }
 
 message CloseResponse {

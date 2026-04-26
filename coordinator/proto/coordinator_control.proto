@@ -56,6 +56,10 @@ message RunEthSigningRoundRequest {
   bytes tenant_program_id = 8;         // 32 bytes
   uint32 epoch = 9;
   uint32 sighash_kind = 10;            // EthEip1559 = 1
+  // Tenant authority PDA (CLI-derived from tenant_program_id, asset
+  // byte, derivation_path_hash). Equals `signing_request.tenant`
+  // on-chain. Operators need this to compute the I4 payload_hash.
+  bytes tenant_authority_pda = 11;     // 32 bytes
 }
 
 message OperatorEthAttestation {

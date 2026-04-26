@@ -406,6 +406,16 @@ impl OperatorEcdsa for OperatorEcdsaService {
         }
         let bitmask_byte = req.participating_bitmask as u8;
 
+        // I4 payload-binding fields. Without these the operator would
+        // sign over zero placeholders; the precompile then recovers a
+        // pubkey from (sig, real_payload_hash) that doesn't match this
+        // operator's address → InvalidSignature.
+        let signing_request_pda = arr32(&req.signing_request_pda, "signing_request_pda")?;
+        let vault_pda = arr32(&req.vault_pda, "vault_pda")?;
+        let tenant_authority_pda = arr32(&req.tenant_authority_pda, "tenant_authority_pda")?;
+        let derivation_path_hash = arr32(&req.derivation_path_hash, "derivation_path_hash")?;
+        let sighash_to_sign = arr32(&req.sighash_to_sign, "sighash_to_sign")?;
+
         // Drain the SignedReady entry. The session is removed from
         // the store as part of close — repeat-close returns NotFound.
         let entry_arc = {
@@ -416,7 +426,7 @@ impl OperatorEcdsa for OperatorEcdsaService {
         };
         let entry = entry_arc.lock().await;
 
-        let (signature, _tweaked_pk) = match &*entry {
+        let (signature, tweaked_pk) = match &*entry {
             SessionEntry::SignedReady {
                 signature,
                 tweaked_pk,
@@ -454,36 +464,43 @@ impl OperatorEcdsa for OperatorEcdsaService {
             bytes
         };
 
-        // Build the I4 payload binding the actual (r, s, v) the
-        // coordinator just produced. We don't have vault, tenant,
-        // path_hash etc. in CloseRequest because they were already
-        // baked into OpenPresignSession. For demo simplicity the
-        // coordinator-side ETH attestation handler will recompute the
-        // payload from its own state — what THIS RPC returns is the
-        // raw signature components plus enough metadata for the
-        // coordinator to build the secp256k1-program ix.
-        //
-        // We DO sign an attestation here, but over a payload bound
-        // ONLY to (round_id, attempt_index, bitmask, signature_blob).
-        // The full I4 payload (which the on-chain handler verifies)
-        // will be reconstructed by the coordinator and submitted via
-        // separate `SignFinalAttestation` plumbing in a follow-up
-        // commit if needed. For M1.1 demo, the precompile sysvar walk
-        // is the load-bearing on-chain check — Ed25519 attestations
-        // are defense-in-depth audit only.
-        let (sig_blob, sig_len) = pack_eth_signature_blob(&r_bytes, &s_bytes, req.recovery_byte as u8);
-        let _ = (sig_len, sig_blob); // returned implicitly via r/s/v packed elsewhere
+        // Compute the real recovery byte locally rather than trusting
+        // `req.recovery_byte` — operators have all the inputs (r, s,
+        // msg_hash, expected tweaked pk) and so does the coordinator,
+        // but doing it here means the I4 payload the operator signs
+        // contains the SAME v the on-chain handler will see in the
+        // CompletedSignature blob (which the CLI submits via
+        // CompleteSigningArgs.signature_blob). Otherwise we'd need a
+        // two-pass close protocol.
+        let recovery_byte = compute_recovery_byte_locally(
+            &tweaked_pk,
+            &sighash_to_sign,
+            &r_bytes,
+            &s_bytes,
+        )
+        .ok_or_else(|| {
+            Status::internal("could not compute recovery byte from (r,s,msg_hash,pk)")
+        })?;
+        let _ = req.recovery_byte; // intentionally ignored
+
+        // Build the FULL I4 payload binding (r, s, v) plus the
+        // request's vault/tenant/path/sighash. The secp256k1 precompile
+        // recovers a pubkey from (sig, keccak(payload_hash)) — if any
+        // of these inputs differ from what the on-chain handler
+        // recomputes, the recovered address won't match this
+        // operator's address → InvalidSignature.
+        let (sig_blob, sig_len) = pack_eth_signature_blob(&r_bytes, &s_bytes, recovery_byte);
 
         let zeros32 = [0u8; 32];
         let participating = bitmask_to_bools(bitmask_byte);
         let inputs = AttestationInputs {
-            signing_request_pda: &round_id, // placeholder; full I4 payload computed coordinator-side
-            vault: &zeros32,
-            tenant: &zeros32,
-            derivation_path_hash: &zeros32,
-            sighash_kind: 1, // EthEip1559
-            sighash_to_sign: &zeros32,
-            signature_format: 1, // EthEcdsa65
+            signing_request_pda: &signing_request_pda,
+            vault: &vault_pda,
+            tenant: &tenant_authority_pda,
+            derivation_path_hash: &derivation_path_hash,
+            sighash_kind: 3, // SighashKind::EthEip1559 = 3 (matches on-chain enum)
+            sighash_to_sign: &sighash_to_sign,
+            signature_format: 2, // SignatureFormat::EcdsaRecoverable65 = 2
             attempt_index: req.attempt_index as u8,
             participating: &participating,
             round_id: &round_id,
@@ -556,5 +573,44 @@ fn participant_to_u32(p: &Participant) -> u32 {
     // doesn't expose a getter, so we round-trip through bytes.
     let bytes = p.bytes();
     u32::from_be_bytes(bytes)
+}
+
+/// Try both candidate recovery bytes and return the one that
+/// recovers the operator's expected `tweaked_pk` from the (r, s)
+/// signature over `msg_hash`. Mirror of
+/// `coordinator::ecdsa_recovery::compute_recovery_byte` — duplicated
+/// here so the operator computes v locally and signs the I4
+/// attestation over the same v the on-chain handler will see (avoids
+/// a two-pass close protocol).
+fn compute_recovery_byte_locally(
+    tweaked_pk: &k256::AffinePoint,
+    msg_hash: &[u8; 32],
+    r: &[u8; 32],
+    s: &[u8; 32],
+) -> Option<u8> {
+    use ecdsa::{RecoveryId, Signature};
+    use k256::ecdsa::VerifyingKey;
+    use k256::elliptic_curve::scalar::FromUintUnchecked;
+    use k256::elliptic_curve::sec1::ToEncodedPoint;
+    use k256::{Scalar, Secp256k1, U256};
+
+    let r_scalar = Scalar::from_uint_unchecked(U256::from_be_slice(r));
+    let s_scalar = Scalar::from_uint_unchecked(U256::from_be_slice(s));
+    let signature: Signature<Secp256k1> = Signature::from_scalars(r_scalar, s_scalar).ok()?;
+
+    let expected_uncompressed = tweaked_pk.to_encoded_point(false);
+
+    for v in 0u8..=1 {
+        let recovery_id = RecoveryId::from_byte(v)?;
+        if let Ok(recovered) =
+            VerifyingKey::recover_from_prehash(msg_hash, &signature, recovery_id)
+        {
+            let recovered_uncompressed = recovered.to_encoded_point(false);
+            if recovered_uncompressed.as_bytes() == expected_uncompressed.as_bytes() {
+                return Some(v);
+            }
+        }
+    }
+    None
 }
 
