@@ -47,7 +47,16 @@ alloy-primitives = "0.8"
 # transitive `core2 = "^0.3"` is yanked at the version zcash_protocol
 # 0.6 wants. zcash_primitives 0.27 picks a working transitive.
 zcash_primitives = "0.27"
-zcash_transparent = "0.7"
+# zcash_primitives' public API uses `::transparent::...` internally —
+# the crate is named `zcash_transparent` on crates.io but re-imported
+# under the bare `transparent` name in zcash_primitives. We rename the
+# dependency to match so the same APIs work in the cli without
+# rewriting paths.
+transparent = { package = "zcash_transparent", version = "0.7" }
+zcash_encoding = "0.4"
+zcash_protocol = "0.8"
+sapling-crypto = "0.7"
+orchard = "0.13"
 ripemd = "0.1"
 
 [dev-dependencies]

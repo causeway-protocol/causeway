@@ -14,6 +14,7 @@ pub mod initiate_eth_send;
 pub mod open_vault_eth;
 pub mod open_vault_zec;
 pub mod zec_address;
+pub mod zec_tx;
 pub mod btc_spend;
 pub mod complete_and_broadcast;
 pub mod coordinate_sign;
