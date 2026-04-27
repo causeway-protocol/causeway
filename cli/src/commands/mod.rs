@@ -12,6 +12,7 @@ pub mod eth_tx;
 pub mod init_vault_eth;
 pub mod init_vault_zec;
 pub mod initiate_eth_send;
+pub mod initiate_zec_send;
 pub mod open_vault_eth;
 pub mod open_vault_zec;
 pub mod zec_address;

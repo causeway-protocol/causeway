@@ -252,18 +252,24 @@ impl LightwalletdClient {
 /// Resolve a `--network` flag value to a lightwalletd endpoint URL.
 /// Mirrors the resolver in `config::resolve_eth_rpc_url`.
 ///
-///   `testnet` → `testnet.zec.rocks:9067` (override via
+///   `testnet` → `https://testnet.zec.rocks:443` (override via
 ///                `CAUSEWAY_LIGHTWALLETD_TESTNET_URL`)
-///   `mainnet` → `zec.rocks:9067` (override via
+///   `mainnet` → `https://zec.rocks:443` (override via
 ///                `CAUSEWAY_LIGHTWALLETD_MAINNET_URL`)
 ///   anything starting with http:// or https:// is passed through
 ///   unmodified.
+///
+/// Note on port choice: `zec.rocks` exposes :9067 for direct gRPC and
+/// :443 for HTTPS-fronted gRPC. As of M1.2 the :9067 port was
+/// rejecting tonic's h2 handshake (likely h2c-only or non-standard
+/// config); :443 works clean. Override env vars exist for when
+/// individual operators run their own lightwalletd on :9067.
 pub fn resolve_lightwalletd_url(network: &str) -> Result<String> {
     match network {
         "" | "testnet" => Ok(std::env::var("CAUSEWAY_LIGHTWALLETD_TESTNET_URL")
-            .unwrap_or_else(|_| "testnet.zec.rocks:9067".into())),
+            .unwrap_or_else(|_| "https://testnet.zec.rocks:443".into())),
         "mainnet" => Ok(std::env::var("CAUSEWAY_LIGHTWALLETD_MAINNET_URL")
-            .unwrap_or_else(|_| "zec.rocks:9067".into())),
+            .unwrap_or_else(|_| "https://zec.rocks:443".into())),
         url if url.starts_with("http://") || url.starts_with("https://") => Ok(url.to_string()),
         url if url.contains(':') => Ok(url.to_string()),
         other => Err(anyhow!(
@@ -293,11 +299,11 @@ mod tests {
         std::env::remove_var("CAUSEWAY_LIGHTWALLETD_MAINNET_URL");
         assert_eq!(
             resolve_lightwalletd_url("testnet").unwrap(),
-            "testnet.zec.rocks:9067"
+            "https://testnet.zec.rocks:443"
         );
         assert_eq!(
             resolve_lightwalletd_url("mainnet").unwrap(),
-            "zec.rocks:9067"
+            "https://zec.rocks:443"
         );
         assert!(resolve_lightwalletd_url("garbage").is_err());
 

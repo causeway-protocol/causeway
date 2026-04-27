@@ -256,6 +256,31 @@ enum Cmd {
         #[arg(long, default_value = "anvil")]
         network: String,
     },
+    /// Submit `tenant_demo::initiate_zec_send` as the user. Builds an
+    /// unsigned v5 transparent tx, picks a UTXO at the vault address
+    /// via lightwalletd, computes the ZIP-244 sighash, persists
+    /// pending state for `complete-zec`, and submits the on-chain
+    /// initiation. Tenant program enforces user-pubkey binding.
+    InitiateZecSend {
+        #[arg(long)]
+        user_keypair: std::path::PathBuf,
+        #[arg(long, default_value = "./bootstrap/payer.json")]
+        fee_payer: std::path::PathBuf,
+        #[arg(long)]
+        to: String,
+        #[arg(long)]
+        amount_zat: u64,
+        #[arg(long, default_value_t = 4500)]
+        deadline_slots: u64,
+        #[arg(long, default_value = "./bootstrap")]
+        bootstrap_dir: std::path::PathBuf,
+        /// Negative-test escape hatch — mirror of BTC/ETH `--spoof-path-pubkey`.
+        #[arg(long)]
+        spoof_path_pubkey: Option<String>,
+        /// `testnet` (default), `mainnet`, or `host:port` / literal URL.
+        #[arg(long, default_value = "testnet")]
+        network: String,
+    },
     /// Print the per-user BTC vault address. Each user gets a distinct
     /// address keyed on their Solana pubkey via the Causeway tenant
     /// tweak. No on-chain action.
@@ -575,6 +600,36 @@ async fn main() -> Result<()> {
                 &fee_payer,
                 &to,
                 amount,
+                deadline_slots,
+                target,
+            )
+            .await?;
+        }
+        Cmd::InitiateZecSend {
+            user_keypair,
+            fee_payer,
+            to,
+            amount_zat,
+            deadline_slots,
+            bootstrap_dir,
+            spoof_path_pubkey,
+            network,
+        } => {
+            let lwd_url = zec_rpc::resolve_lightwalletd_url(&network)?;
+            let target = spoof_path_pubkey
+                .as_deref()
+                .map(|s| s.parse::<solana_sdk::pubkey::Pubkey>())
+                .transpose()
+                .context("parse --spoof-path-pubkey")?;
+            commands::initiate_zec_send::run(
+                &bootstrap_dir,
+                &lwd_url,
+                &network,
+                &cfg.solana_rpc_url,
+                &user_keypair,
+                &fee_payer,
+                &to,
+                amount_zat,
                 deadline_slots,
                 target,
             )

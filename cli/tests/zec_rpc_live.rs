@@ -1,7 +1,7 @@
 //! Network-dependent live probes against `testnet.zec.rocks:9067`.
-//! Marked `#[ignore]` so they don't run in `cargo test` by default;
-//! run manually with `cargo test --test zec_rpc_live -- --ignored
-//! --nocapture`.
+//! The "live" tests are `#[ignore]` so `cargo test` doesn't hit the
+//! network on every run; trigger them explicitly with
+//! `cargo test --test zec_rpc_live -- --ignored --nocapture`.
 
 use std::process::Command;
 
@@ -17,6 +17,7 @@ fn cli_help_lists_zec_subcommands() {
         "open-vault-zec",
         "init-vault-zec",
         "bootstrap-operators-zec",
+        "initiate-zec-send",
     ] {
         assert!(
             s.contains(needed),
