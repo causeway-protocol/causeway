@@ -26,6 +26,7 @@ mod eth_rpc;
 mod solana_rpc;
 mod solana_tx;
 mod ui;
+mod zec_rpc;
 
 #[derive(Parser, Debug)]
 #[command(name = "causeway-demo", version, about = "Causeway end-to-end demo driver")]
