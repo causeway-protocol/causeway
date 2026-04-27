@@ -169,6 +169,16 @@ enum Cmd {
         #[arg(long, default_value = "./bootstrap")]
         bootstrap_dir: std::path::PathBuf,
     },
+    /// Submit `initialize_vault` for a ZEC-T vault (asset=ZecT).
+    /// Reads `bootstrap/roster-zec.json` and `public-key-zec.hex`.
+    InitVaultZec {
+        #[arg(long, default_value_t = 1)]
+        epoch: u32,
+        #[arg(long, default_value = "./bootstrap/payer.json")]
+        payer: std::path::PathBuf,
+        #[arg(long, default_value = "./bootstrap")]
+        bootstrap_dir: std::path::PathBuf,
+    },
     /// Read the on-chain SigningRequest, decode `EcdsaRecoverable65`,
     /// attach to the unsigned EIP-1559 tx from `eth-pending/`, and
     /// broadcast via anvil/Sepolia.
@@ -467,6 +477,11 @@ async fn main() -> Result<()> {
         Cmd::InitVaultEth { epoch, payer, bootstrap_dir } => {
             let rpc = solana_rpc::SolanaRpc::new(&cfg.solana_rpc_url);
             commands::init_vault_eth::run(&rpc, &cfg.solana_rpc_url, &payer, &bootstrap_dir, epoch)
+                .await?;
+        }
+        Cmd::InitVaultZec { epoch, payer, bootstrap_dir } => {
+            let rpc = solana_rpc::SolanaRpc::new(&cfg.solana_rpc_url);
+            commands::init_vault_zec::run(&rpc, &cfg.solana_rpc_url, &payer, &bootstrap_dir, epoch)
                 .await?;
         }
         Cmd::BroadcastEth {
