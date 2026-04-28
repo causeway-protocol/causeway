@@ -214,31 +214,41 @@ pub fn handler(
 
     // Gather attestations from the sysvar walk. Two flavours:
     //
-    //   * BTC / ZEC-T (Schnorr64 / EcdsaDer): the ed25519_program
-    //     precompile is in the n-k_sig..n positions, each carrying a
-    //     32-byte operator identity pubkey + 64-byte signature over
-    //     the canonical I4 payload_hash. Operator identity bytes
-    //     match `vault.operator_set[selected_indices[j]]`.
+    //   * BTC (Schnorr64): the ed25519_program precompile is in the
+    //     n-k_sig..n positions, each carrying a 32-byte operator
+    //     identity pubkey + 64-byte signature over the canonical I4
+    //     payload_hash. Operator identity bytes match
+    //     `vault.operator_set[selected_indices[j]]`.
     //
-    //   * ETH (EcdsaRecoverable65): the secp256k1_program precompile
-    //     is in those positions, each carrying a 20-byte ETH address
-    //     + 64-byte ECDSA signature over keccak256(payload_hash).
-    //     The 20-byte address matches the low 20 bytes of
-    //     `vault.operator_set[selected_indices[j]]` (we pack ETH
-    //     addresses into the low bytes of the 32-byte Pubkey slot —
-    //     see Vault::eth_operator_address).
+    //   * ETH (EcdsaRecoverable65) AND ZEC-T (EcdsaDer): the
+    //     secp256k1_program precompile is in those positions, each
+    //     carrying a 20-byte operator identity address + 65-byte
+    //     recoverable ECDSA over keccak256(payload_hash). The 20-byte
+    //     address matches the low 20 bytes of
+    //     `vault.operator_set[selected_indices[j]]` (we pack
+    //     keccak-derived 20-byte identity addresses into the low
+    //     bytes of the 32-byte Pubkey slot — see
+    //     Vault::eth_operator_address). The on-chain check is
+    //     identical for ETH and ZEC at this layer; the *aggregate*
+    //     signature stored in `signature_blob` is what differs (65
+    //     bytes for ETH, 70-72 DER for ZEC), but per-operator
+    //     attestations always use recoverable ECDSA over
+    //     keccak(payload_hash).
     //
     // The operator-side I4 attestation signing already produced the
     // right (sig, pubkey/eth_addr) pair for whichever asset this
     // vault holds; the precompile validates the cryptographic part
     // and we cross-check the bound identity here.
     let mut operator_attestations: [Option<[u8; 64]>; 7] = [None; 7];
-    let is_eth_path = matches!(signature_format, SignatureFormat::EcdsaRecoverable65);
+    let is_secp_attestation_path = matches!(
+        signature_format,
+        SignatureFormat::EcdsaRecoverable65 | SignatureFormat::EcdsaDer,
+    );
     for j in 0..k_sig {
         let position = (n - k_sig as i64 + j as i64) as usize;
         let ix = sysvar_instructions::load_instruction_at_checked(position, ix_sysvar)?;
         let sig_bytes;
-        if is_eth_path {
+        if is_secp_attestation_path {
             require_keys_eq!(
                 ix.program_id,
                 anchor_lang::solana_program::secp256k1_program::ID,
@@ -252,7 +262,7 @@ pub fn handler(
                 view.eth_address == expected.as_ref(),
                 CausewayError::OperatorPubkeyMismatch
             );
-            // ETH operator-side I4 signs over keccak256(payload_hash).
+            // ETH/ZEC operator-side I4 signs over keccak256(payload_hash).
             // The secp256k1 precompile keccak256-hashes the message
             // bytes attached to this ix BEFORE verifying ECDSA
             // (libsecp256k1 expects a 32-byte digest), so the message
