@@ -213,6 +213,25 @@ enum Cmd {
         #[arg(long, default_value = "./bootstrap/payer.json")]
         payer: std::path::PathBuf,
     },
+    /// Drive 5-of-7 threshold ECDSA via the coordinator and submit
+    /// `complete_signing` (ZEC-T audit trail) on Solana. The aggregate
+    /// signature is stored on-chain as DER (EcdsaDer = 1 in the
+    /// SignatureFormat enum); `broadcast-zec` reads it back, injects
+    /// into scriptSig, and ships to lightwalletd.
+    CompleteZec {
+        #[arg(long)]
+        request_id: String,
+        #[arg(long)]
+        user_pubkey: String,
+        #[arg(long, default_value_t = 0b0011111u8)]
+        bitmask: u8,
+        #[arg(long, default_value = "localhost:50090")]
+        coordinator: String,
+        #[arg(long, default_value = "./bootstrap")]
+        bootstrap_dir: std::path::PathBuf,
+        #[arg(long, default_value = "./bootstrap/payer.json")]
+        payer: std::path::PathBuf,
+    },
     /// `complete-eth` followed immediately by `broadcast-eth` —
     /// same flow, shorter to type.
     CompleteAndBroadcastEth {
@@ -535,6 +554,25 @@ async fn main() -> Result<()> {
             payer,
         } => {
             commands::complete_eth::run(
+                &bootstrap_dir,
+                &coordinator,
+                &cfg.solana_rpc_url,
+                &payer,
+                &request_id,
+                bitmask,
+                &user_pubkey,
+            )
+            .await?;
+        }
+        Cmd::CompleteZec {
+            request_id,
+            user_pubkey,
+            bitmask,
+            coordinator,
+            bootstrap_dir,
+            payer,
+        } => {
+            commands::complete_zec::run(
                 &bootstrap_dir,
                 &coordinator,
                 &cfg.solana_rpc_url,

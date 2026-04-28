@@ -7,6 +7,7 @@ pub mod bootstrap_operators_zec;
 pub mod broadcast;
 pub mod broadcast_eth;
 pub mod complete_eth;
+pub mod complete_zec;
 pub mod eth_address;
 pub mod eth_tx;
 pub mod init_vault_eth;
