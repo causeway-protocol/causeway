@@ -270,10 +270,15 @@ pub fn resolve_lightwalletd_url(network: &str) -> Result<String> {
             .unwrap_or_else(|_| "https://testnet.zec.rocks:443".into())),
         "mainnet" => Ok(std::env::var("CAUSEWAY_LIGHTWALLETD_MAINNET_URL")
             .unwrap_or_else(|_| "https://zec.rocks:443".into())),
+        // Local regtest stack: zcashd + lightwalletd brought up via
+        // `docker compose up zcashd lightwalletd`. lightwalletd is
+        // bound to host port 9067 and runs `--no-tls-very-insecure`.
+        "regtest" | "local" => Ok(std::env::var("CAUSEWAY_LIGHTWALLETD_REGTEST_URL")
+            .unwrap_or_else(|_| "http://localhost:9067".into())),
         url if url.starts_with("http://") || url.starts_with("https://") => Ok(url.to_string()),
         url if url.contains(':') => Ok(url.to_string()),
         other => Err(anyhow!(
-            "unknown --network value '{other}'; expected testnet|mainnet|<host:port>|<http(s) url>"
+            "unknown --network value '{other}'; expected testnet|mainnet|regtest|<host:port>|<http(s) url>"
         )),
     }
 }
@@ -297,6 +302,7 @@ mod tests {
     fn resolver_produces_expected_endpoints() {
         std::env::remove_var("CAUSEWAY_LIGHTWALLETD_TESTNET_URL");
         std::env::remove_var("CAUSEWAY_LIGHTWALLETD_MAINNET_URL");
+        std::env::remove_var("CAUSEWAY_LIGHTWALLETD_REGTEST_URL");
         assert_eq!(
             resolve_lightwalletd_url("testnet").unwrap(),
             "https://testnet.zec.rocks:443"
@@ -304,6 +310,14 @@ mod tests {
         assert_eq!(
             resolve_lightwalletd_url("mainnet").unwrap(),
             "https://zec.rocks:443"
+        );
+        assert_eq!(
+            resolve_lightwalletd_url("regtest").unwrap(),
+            "http://localhost:9067"
+        );
+        assert_eq!(
+            resolve_lightwalletd_url("local").unwrap(),
+            "http://localhost:9067"
         );
         assert!(resolve_lightwalletd_url("garbage").is_err());
 

@@ -111,6 +111,69 @@ services:
       retries: 30
 
   # -----------------------------------------------------------------
+  # zcashd in regtest mode for the ZEC-T demo. Public testnet
+  # faucets were unreliable as of M1.2; regtest gives us a private,
+  # deterministic chain we mine ourselves. Same threshold-signing
+  # pipeline applies — the only thing we lose is a public explorer
+  # URL.
+  #
+  # NU5/NU6 activate at height 1 so the v5 transaction format the
+  # CLI builds is consensus-valid from genesis+1.
+  # -----------------------------------------------------------------
+  zcashd:
+    image: electriccoinco/zcashd:latest
+    platform: linux/amd64    # arm64 hosts run via Rosetta/QEMU
+    # The image's entrypoint recursively chowns /home/zcash/.zcash to
+    # the `zcash` user, which fails on a read-only bind-mount. We
+    # mount the conf to /etc/causeway-zcash instead and pass the
+    # explicit -conf flag.
+    command:
+      - zcashd
+      - -conf=/etc/causeway-zcash/zcash.conf
+      - -printtoconsole
+    volumes:
+      - ./docker/zcashd-regtest.conf:/etc/causeway-zcash/zcash.conf:ro
+      - zcash-data:/home/zcash/.zcash/regtest
+    ports:
+      - "18232:18232"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'zcash-cli -conf=/etc/causeway-zcash/zcash.conf -rpcconnect=127.0.0.1 -rpcport=18232 -rpcuser=causeway -rpcpassword=causeway_dev getblockchaininfo > /dev/null 2>&1 || exit 1'
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+  # -----------------------------------------------------------------
+  # lightwalletd talking to our local zcashd. The CLI calls
+  # GetLightdInfo + GetAddressUtxos + SendTransaction over gRPC; same
+  # code path the live testnet flow would use. Runs with
+  # --no-tls-very-insecure for the local demo.
+  # -----------------------------------------------------------------
+  lightwalletd:
+    image: electriccoinco/lightwalletd:latest
+    platform: linux/amd64
+    depends_on:
+      zcashd:
+        condition: service_healthy
+    # Log to /tmp so we can `docker logs` and tail -f for failures.
+    command:
+      - --no-tls-very-insecure
+      - --grpc-bind-addr=0.0.0.0:9067
+      - --http-bind-addr=0.0.0.0:9068
+      - --rpchost=zcashd
+      - --rpcport=18232
+      - --rpcuser=causeway
+      - --rpcpassword=causeway_dev
+      - --log-level=5
+      - --log-file=/tmp/lwd.log
+      - --data-dir=/var/lib/lightwalletd
+    volumes:
+      - lightwalletd-data:/var/lib/lightwalletd
+    ports:
+      - "9067:9067"
+
+  # -----------------------------------------------------------------
   # 7 operator daemons. Each gets its own logical Postgres DB and a
   # unique gRPC port (50051..50057). Identity keypairs live in
   # ./docker/operators/<i>.keypair and are mounted read-only.
@@ -390,3 +453,5 @@ volumes:
   solana-ledger:
   bitcoin-data:
   solana-keypairs:
+  zcash-data:
+  lightwalletd-data:
