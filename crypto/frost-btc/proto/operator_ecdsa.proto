@@ -38,6 +38,12 @@ message OpenPresignRequest {
   bytes triple0_pub = 8;                  // serialized cait_sith TriplePub<Secp256k1>
   bytes triple1_share = 9;
   bytes triple1_pub = 10;
+  // Causeway AssetId byte: 1=Eth, 2=ZecT. Operators use this to
+  // (a) pick the right share + identity files (each asset has its
+  // own DKG output), and (b) feed the asset byte into the Causeway
+  // tweak so the tweaked verifying key matches the address the CLI
+  // computed.
+  uint32 asset = 11;
 }
 
 message OpenPresignResponse {

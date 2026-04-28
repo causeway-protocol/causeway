@@ -35,20 +35,42 @@ use proto::{
 };
 
 pub struct OperatorEcdsaService {
-    pub state: Arc<EcdsaState>,
+    /// Per-asset state, keyed by Causeway AssetId byte (1=Eth, 2=ZecT).
+    /// Each asset has its own DKG output (private share + identity
+    /// secret), so they live in separate `EcdsaState`s and bootstrap
+    /// independently. `OpenPresignSession` carries the asset byte so
+    /// the service routes to the right state.
+    pub states: std::collections::HashMap<u8, Arc<EcdsaState>>,
     pub sessions: Arc<Mutex<EcdsaSessionStore>>,
 }
 
 impl OperatorEcdsaService {
-    pub fn new(state: Arc<EcdsaState>) -> Self {
+    /// Construct with one or more per-asset states. At least one
+    /// state must be present; use `add_state` to register additional
+    /// assets after construction.
+    pub fn new(asset_byte: u8, state: Arc<EcdsaState>) -> Self {
+        let mut states = std::collections::HashMap::new();
+        states.insert(asset_byte, state);
         Self {
-            state,
+            states,
             sessions: Arc::new(Mutex::new(EcdsaSessionStore::new())),
         }
     }
 
+    pub fn add_state(&mut self, asset_byte: u8, state: Arc<EcdsaState>) {
+        self.states.insert(asset_byte, state);
+    }
+
     pub fn into_server(self) -> OperatorEcdsaServer<Self> {
         OperatorEcdsaServer::new(self)
+    }
+
+    fn state_for(&self, asset_byte: u8) -> Result<&Arc<EcdsaState>, Status> {
+        self.states.get(&asset_byte).ok_or_else(|| {
+            Status::failed_precondition(format!(
+                "operator has no ECDSA state for asset byte {asset_byte} (not bootstrapped)"
+            ))
+        })
     }
 }
 
@@ -61,6 +83,13 @@ impl OperatorEcdsa for OperatorEcdsaService {
         let req = request.into_inner();
         let session_id = parse_session_id(req.session_id.as_ref().map(|s| s.bytes.as_slice()))?;
         let tenant = arr32(&req.tenant_program_id, "tenant_program_id")?;
+
+        // Default to ETH (asset=1) when the field is absent (zero) so
+        // existing clients that haven't been recompiled against the
+        // new proto keep working. Existing ETH e2e tests cover the
+        // zero-default path.
+        let asset_byte = if req.asset == 0 { 1u8 } else { req.asset as u8 };
+        let state = self.state_for(asset_byte)?;
 
         // Decode triple shares + pubs from our wire format.
         let triple0_share = decode_triple_share(&req.triple0_share)
@@ -77,7 +106,7 @@ impl OperatorEcdsa for OperatorEcdsaService {
             .iter()
             .map(|p| Participant::from(*p))
             .collect();
-        let me = Participant::from(self.state.participant_index as u32);
+        let me = Participant::from(state.participant_index as u32);
         if !participants.contains(&me) {
             return Err(Status::failed_precondition(
                 "this operator's participant index not in the supplied list",
@@ -86,7 +115,8 @@ impl OperatorEcdsa for OperatorEcdsaService {
         let threshold = participants.len();
 
         let (driver, tweaked_pk) = build_presign_driver(
-            &self.state.key_package,
+            &state.key_package,
+            asset_byte,
             me,
             &participants,
             threshold,
@@ -102,6 +132,7 @@ impl OperatorEcdsa for OperatorEcdsaService {
             tweaked_pk,
             participants,
             me,
+            asset_byte,
         };
 
         let mut store = self.sessions.lock().await;
@@ -140,6 +171,7 @@ impl OperatorEcdsa for OperatorEcdsaService {
                 tweaked_pk,
                 participants,
                 me,
+                asset_byte,
             } => {
                 // Deliver inbound messages first.
                 for msg in &req.inbound {
@@ -187,6 +219,7 @@ impl OperatorEcdsa for OperatorEcdsaService {
                         tweaked_pk: *tweaked_pk,
                         participants: participants.clone(),
                         me: *me,
+                        asset_byte: *asset_byte,
                     }
                 });
                 let finished = replacement.is_some();
@@ -256,6 +289,7 @@ impl OperatorEcdsa for OperatorEcdsaService {
                 tweaked_pk,
                 participants,
                 me,
+                asset_byte,
             } => {
                 if tweaked_pk != coordinator_tweaked_pk {
                     SessionEntry::Errored {
@@ -269,6 +303,7 @@ impl OperatorEcdsa for OperatorEcdsaService {
                         Ok(driver) => SessionEntry::SignDriver {
                             protocol: driver,
                             tweaked_pk,
+                            asset_byte,
                         },
                         Err(e) => SessionEntry::Errored {
                             message: format!("sign init failed: {e:?}"),
@@ -321,6 +356,7 @@ impl OperatorEcdsa for OperatorEcdsaService {
             SessionEntry::SignDriver {
                 protocol,
                 tweaked_pk,
+                asset_byte,
             } => {
                 for msg in &req.inbound {
                     let from = Participant::from(msg.from_participant);
@@ -363,6 +399,7 @@ impl OperatorEcdsa for OperatorEcdsaService {
                 let replacement = maybe_output.map(|sig| SessionEntry::SignedReady {
                     signature: sig,
                     tweaked_pk: *tweaked_pk,
+                    asset_byte: *asset_byte,
                 });
                 let finished = replacement.is_some();
                 (outbound, finished, replacement)
@@ -426,11 +463,12 @@ impl OperatorEcdsa for OperatorEcdsaService {
         };
         let entry = entry_arc.lock().await;
 
-        let (signature, tweaked_pk) = match &*entry {
+        let (signature, tweaked_pk, asset_byte) = match &*entry {
             SessionEntry::SignedReady {
                 signature,
                 tweaked_pk,
-            } => (signature.clone(), *tweaked_pk),
+                asset_byte,
+            } => (signature.clone(), *tweaked_pk, *asset_byte),
             SessionEntry::Errored { message } => {
                 return Ok(Response::new(CloseResponse {
                     accepted: false,
@@ -450,6 +488,11 @@ impl OperatorEcdsa for OperatorEcdsaService {
             }
         };
         drop(entry);
+
+        // Look up the per-asset state stashed at session-open time.
+        // Coordinator's CloseRequest doesn't carry the asset byte
+        // (legacy proto); we rely on the session entry to remember.
+        let state = self.state_for(asset_byte)?;
 
         // Pull the (r, s) bytes out of cait-sith's FullSignature.
         let r_bytes: [u8; 32] = {
@@ -493,14 +536,31 @@ impl OperatorEcdsa for OperatorEcdsaService {
 
         let zeros32 = [0u8; 32];
         let participating = bitmask_to_bools(bitmask_byte);
+        // SighashKind: 3=EthEip1559 (asset 1), 4=ZecTransparentZip244
+        // (asset 2). The on-chain handler reads
+        // `signing_request.sighash_kind` from the SigningRequest stored
+        // at I3 time and feeds the same byte into compute_payload_hash;
+        // any drift here breaks the precompile sysvar walk.
+        let sighash_kind: u8 = match asset_byte {
+            1 => 3, // SighashKind::EthEip1559
+            2 => 4, // SighashKind::ZecTransparentZip244
+            other => return Err(Status::internal(format!("unknown asset {other} in session"))),
+        };
         let inputs = AttestationInputs {
             signing_request_pda: &signing_request_pda,
             vault: &vault_pda,
             tenant: &tenant_authority_pda,
             derivation_path_hash: &derivation_path_hash,
-            sighash_kind: 3, // SighashKind::EthEip1559 = 3 (matches on-chain enum)
+            sighash_kind,
             sighash_to_sign: &sighash_to_sign,
-            signature_format: 2, // SignatureFormat::EcdsaRecoverable65 = 2
+            // SignatureFormat: per-operator attestations always carry
+            // the SAME byte the on-chain CompletedSignature stores.
+            // ETH = EcdsaRecoverable65 (=2), ZEC = EcdsaDer (=1).
+            signature_format: match asset_byte {
+                1 => 2,
+                2 => 1,
+                _ => unreachable!(),
+            },
             attempt_index: req.attempt_index as u8,
             participating: &participating,
             round_id: &round_id,
@@ -508,11 +568,13 @@ impl OperatorEcdsa for OperatorEcdsaService {
             destination_address_hash: &zeros32,
             signature_blob: &sig_blob[..sig_len as usize],
         };
-        // Sign with the secp256k1 ETH identity (not Ed25519 — see
-        // attestation.rs module doc).
-        let eth_attestation = sign_eth_attestation(&self.state.eth_identity_secret, &inputs);
-        let eth_address = eth_address_from_secret(&self.state.eth_identity_secret);
-        let identity_pubkey = ed25519_dalek::VerifyingKey::from(self.state.identity.as_ref())
+        // Sign with the per-asset secp256k1 identity. Operators bootstrap
+        // ETH and ZEC identities separately on disk so each asset's
+        // operator-set can rotate independently; the routing happens in
+        // `state_for`.
+        let eth_attestation = sign_eth_attestation(&state.eth_identity_secret, &inputs);
+        let eth_address = eth_address_from_secret(&state.eth_identity_secret);
+        let identity_pubkey = ed25519_dalek::VerifyingKey::from(state.identity.as_ref())
             .to_bytes()
             .to_vec();
 

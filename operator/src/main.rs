@@ -80,47 +80,86 @@ async fn main() -> Result<()> {
     }
     let server_svc = service.into_server();
 
-    // ECDSA service registers only when an ETH share is present.
-    // Operators boot BTC-only when the ETH share file is missing,
-    // letting M1.0 deployments coexist with M1.1 deployments.
+    // The OperatorEcdsa service registers when ANY per-asset share
+    // is present (ETH or ZEC, independently). Each asset has its own
+    // DKG output, identity secret, and on-chain operator-set; the
+    // service routes per-RPC by asset byte.
     let eth_share_path = std::env::var("CAUSEWAY_OPERATOR_ETH_SHARE_PATH")
         .unwrap_or_else(|_| format!("/var/causeway/eth-shares/operator-{}.json", index));
     let eth_identity_path = std::env::var("CAUSEWAY_OPERATOR_ETH_IDENTITY_PATH")
         .unwrap_or_else(|_| format!("/var/causeway/eth-identities/operator-{}.key", index));
+    let zec_share_path = std::env::var("CAUSEWAY_OPERATOR_ZEC_SHARE_PATH")
+        .unwrap_or_else(|_| format!("/var/causeway/zec-shares/operator-{}.json", index));
+    let zec_identity_path = std::env::var("CAUSEWAY_OPERATOR_ZEC_IDENTITY_PATH")
+        .unwrap_or_else(|_| format!("/var/causeway/zec-identities/operator-{}.key", index));
 
     let mut server_builder = Server::builder();
     let mut server_builder_with_btc = server_builder.add_service(server_svc);
 
+    let identity_arc = Arc::new(signing.identity.clone());
+    let mut ecdsa_svc: Option<OperatorEcdsaService> = None;
+
+    // ETH (asset byte 1).
     if std::path::Path::new(&eth_share_path).exists()
         && std::path::Path::new(&eth_identity_path).exists()
     {
-        // Clone the Ed25519 secret into an Arc so the ECDSA service
-        // shares the same identity bytes. SigningKey doesn't own its
-        // bytes irreversibly so a clone is just a 32-byte copy.
-        let identity_arc = Arc::new(signing.identity.clone());
         match ecdsa_bootstrap::load_ecdsa_state(
             std::path::Path::new(&eth_share_path),
             std::path::Path::new(&eth_identity_path),
-            identity_arc,
+            identity_arc.clone(),
         ) {
-            Ok(ecdsa_state) => {
+            Ok(s) => {
                 tracing::info!(
-                    participant_index = ecdsa_state.participant_index,
-                    "ECDSA share + identity loaded; OperatorEcdsa registered"
+                    asset = "Eth",
+                    participant_index = s.participant_index,
+                    "ETH ECDSA share loaded"
                 );
-                let ecdsa_svc = OperatorEcdsaService::new(ecdsa_state);
-                server_builder_with_btc =
-                    server_builder_with_btc.add_service(ecdsa_svc.into_server());
+                ecdsa_svc = Some(OperatorEcdsaService::new(1, s));
             }
             Err(e) => {
-                tracing::warn!(error = %e, "ETH share found but failed to load; running BTC-only");
+                tracing::warn!(error = %e, "ETH share found but failed to load");
             }
         }
     } else {
+        tracing::info!(eth_share_path = %eth_share_path, "no ETH share present");
+    }
+
+    // ZEC-T (asset byte 2). Independent of ETH.
+    if std::path::Path::new(&zec_share_path).exists()
+        && std::path::Path::new(&zec_identity_path).exists()
+    {
+        match ecdsa_bootstrap::load_ecdsa_state(
+            std::path::Path::new(&zec_share_path),
+            std::path::Path::new(&zec_identity_path),
+            identity_arc.clone(),
+        ) {
+            Ok(s) => {
+                tracing::info!(
+                    asset = "ZecT",
+                    participant_index = s.participant_index,
+                    "ZEC ECDSA share loaded"
+                );
+                match &mut ecdsa_svc {
+                    Some(svc) => svc.add_state(2, s),
+                    None => ecdsa_svc = Some(OperatorEcdsaService::new(2, s)),
+                }
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "ZEC share found but failed to load");
+            }
+        }
+    } else {
+        tracing::info!(zec_share_path = %zec_share_path, "no ZEC share present");
+    }
+
+    if let Some(svc) = ecdsa_svc {
         tracing::info!(
-            eth_share_path = %eth_share_path,
-            "no ETH share present; running BTC-only"
+            assets = ?svc.states.keys().copied().collect::<Vec<_>>(),
+            "OperatorEcdsa service registered"
         );
+        server_builder_with_btc = server_builder_with_btc.add_service(svc.into_server());
+    } else {
+        tracing::info!("no ECDSA shares (ETH or ZEC) — running BTC-only");
     }
 
     tracing::info!(%addr, "operator gRPC server listening");

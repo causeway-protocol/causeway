@@ -18,8 +18,8 @@ pub mod proto {
 
 use proto::coordinator_control_server::{CoordinatorControl, CoordinatorControlServer};
 use proto::{
-    OperatorAttestation, OperatorEthAttestation, RunEthSigningRoundRequest,
-    RunEthSigningRoundResponse, RunSigningRoundRequest, RunSigningRoundResponse,
+    OperatorAttestation, OperatorEcdsaAttestation, RunEcdsaSigningRoundRequest,
+    RunEcdsaSigningRoundResponse, RunSigningRoundRequest, RunSigningRoundResponse,
 };
 
 use crate::ecdsa_orchestrator::{self, EcdsaOrchestratorInputs};
@@ -40,6 +40,10 @@ pub struct ControlService {
     /// Used to compute the per-(tenant, path) tweaked ETH pubkey
     /// the operators verify against in OpenSignSession.
     pub eth_vault_pubkey: Option<[u8; 33]>,
+    /// cait-sith ZEC-T vault verifying key (compressed). Optional —
+    /// loaded only when the operator has been bootstrapped with ZEC
+    /// shares. Same role as `eth_vault_pubkey` but for asset=2.
+    pub zec_vault_pubkey: Option<[u8; 33]>,
 }
 
 impl ControlService {
@@ -48,12 +52,14 @@ impl ControlService {
         public_key_package: Arc<frost::keys::PublicKeyPackage>,
         tenant_program_id: [u8; 32],
         eth_vault_pubkey: Option<[u8; 33]>,
+        zec_vault_pubkey: Option<[u8; 33]>,
     ) -> Self {
         Self {
             operator_endpoints,
             public_key_package,
             tenant_program_id,
             eth_vault_pubkey,
+            zec_vault_pubkey,
         }
     }
 
@@ -134,15 +140,32 @@ impl CoordinatorControl for ControlService {
         }))
     }
 
-    async fn run_eth_signing_round(
+    async fn run_ecdsa_signing_round(
         &self,
-        request: Request<RunEthSigningRoundRequest>,
-    ) -> Result<Response<RunEthSigningRoundResponse>, Status> {
+        request: Request<RunEcdsaSigningRoundRequest>,
+    ) -> Result<Response<RunEcdsaSigningRoundResponse>, Status> {
         let req = request.into_inner();
 
-        let eth_vault_pubkey = self
-            .eth_vault_pubkey
-            .ok_or_else(|| Status::failed_precondition("ETH vault not initialised on this coordinator"))?;
+        // Route to the right vault threshold pubkey by asset byte.
+        // 1=Eth, 2=ZecT — anything else is rejected.
+        let asset_byte = match req.asset {
+            1 => 1u8,
+            2 => 2u8,
+            other => {
+                return Err(Status::invalid_argument(format!(
+                    "asset must be 1 (Eth) or 2 (ZecT), got {other}"
+                )));
+            }
+        };
+        let vault_pubkey = match asset_byte {
+            1 => self
+                .eth_vault_pubkey
+                .ok_or_else(|| Status::failed_precondition("ETH vault not initialised on this coordinator"))?,
+            2 => self
+                .zec_vault_pubkey
+                .ok_or_else(|| Status::failed_precondition("ZEC vault not initialised on this coordinator"))?,
+            _ => unreachable!(),
+        };
 
         let pda = arr32(&req.signing_request_pda, "signing_request_pda")?;
         let msg_hash = arr32(&req.msg_hash, "msg_hash")?;
@@ -160,21 +183,23 @@ impl CoordinatorControl for ControlService {
         // does the same math in build_presign_driver; mismatch in
         // OpenSignSession means the tenant or path inputs disagree
         // and the operator will reject — defensive double-check.
-        let tweaked_pk = compute_tweaked_eth_pubkey(
-            &eth_vault_pubkey,
+        let tweaked_pk = compute_tweaked_ecdsa_pubkey(
+            asset_byte,
+            &vault_pubkey,
             &tenant_program_id,
             &req.derivation_path_canonical,
         )
-        .map_err(|e| Status::internal(format!("eth tweak compute: {e}")))?;
+        .map_err(|e| Status::internal(format!("ecdsa tweak compute: {e}")))?;
 
         // Use the SigningRequest PDA as the session id — globally
         // unique per signing flow and deterministic from on-chain
         // state.
         let session_id = pda;
 
-        let _ = tenant_authority_pda; // unused for now; on-chain stores tenant_program_id
+        let _ = tenant_authority_pda; // unused; on-chain `signing_request.tenant` is tenant_program_id
         let inputs = EcdsaOrchestratorInputs {
             session_id,
+            asset: asset_byte,
             vault: &vault,
             tenant_program_id: &tenant_program_id,
             derivation_path_canonical: &req.derivation_path_canonical,
@@ -198,8 +223,8 @@ impl CoordinatorControl for ControlService {
         let outcome = match ecdsa_orchestrator::run_ecdsa_signing_round(inputs).await {
             Ok(o) => o,
             Err(e) => {
-                tracing::warn!(error = %e, "eth signing round failed");
-                return Ok(Response::new(RunEthSigningRoundResponse {
+                tracing::warn!(asset = asset_byte, error = %e, "ecdsa signing round failed");
+                return Ok(Response::new(RunEcdsaSigningRoundResponse {
                     success: false,
                     round_id: Vec::new(),
                     signature_r: Vec::new(),
@@ -213,15 +238,22 @@ impl CoordinatorControl for ControlService {
         };
 
         // Recovery byte: attempt v=0 then v=1, return whichever
-        // recovers the tweaked pubkey. The actual byte is computed
-        // by the verification trial in a follow-up commit; for now,
-        // pass through whatever the operators agreed on (close
-        // session passed recovery_byte=0 which the operators echoed
-        // into the I4 attestation).
-        let recovery_byte = compute_recovery_byte(&tweaked_pk, &msg_hash, &outcome.signature_r, &outcome.signature_s)
-            .unwrap_or(0);
+        // recovers the tweaked pubkey. Meaningful for ETH (where the
+        // CLI assembles a recoverable r∥s∥v); for ZEC DER it's
+        // unused but we still compute + return for protocol
+        // uniformity. Operators sign the I4 attestation locally with
+        // the same recovery byte (see operator's
+        // `compute_recovery_byte_locally`), so the value here is
+        // always consistent across operators.
+        let recovery_byte = compute_recovery_byte(
+            &tweaked_pk,
+            &msg_hash,
+            &outcome.signature_r,
+            &outcome.signature_s,
+        )
+        .unwrap_or(0);
 
-        Ok(Response::new(RunEthSigningRoundResponse {
+        Ok(Response::new(RunEcdsaSigningRoundResponse {
             success: true,
             round_id: outcome.session_id.to_vec(),
             signature_r: outcome.signature_r.to_vec(),
@@ -231,7 +263,7 @@ impl CoordinatorControl for ControlService {
             attestations: outcome
                 .attestations
                 .into_iter()
-                .map(|att| OperatorEthAttestation {
+                .map(|att| OperatorEcdsaAttestation {
                     participant_index: att.participant_index,
                     ed25519_signature: att.attestation_signature.to_vec(),
                     identity_pubkey: att.identity_pubkey.to_vec(),
@@ -243,9 +275,13 @@ impl CoordinatorControl for ControlService {
     }
 }
 
-/// Apply the Causeway ETH tweak to a 33-byte compressed vault pubkey
-/// and return the tweaked compressed pubkey.
-fn compute_tweaked_eth_pubkey(
+/// Apply the Causeway tweak to a 33-byte compressed vault pubkey and
+/// return the tweaked compressed pubkey. `asset_byte` parameterizes
+/// the tweak hash (1=Eth, 2=ZecT) so ETH and ZEC vaults derive
+/// distinct addresses even from the same threshold pubkey + tenant +
+/// path.
+fn compute_tweaked_ecdsa_pubkey(
+    asset_byte: u8,
     vault_pubkey: &[u8; 33],
     tenant_program_id: &[u8; 32],
     derivation_path_canonical: &[u8],
@@ -257,7 +293,7 @@ fn compute_tweaked_eth_pubkey(
 
     let mut hasher = Sha256::new();
     hasher.update(b"causeway:tweak:v1");
-    hasher.update([1u8]); // AssetId::Eth
+    hasher.update([asset_byte]);
     hasher.update(tenant_program_id);
     hasher.update(derivation_path_canonical);
     let tweak_bytes = hasher.finalize();

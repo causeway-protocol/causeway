@@ -28,6 +28,11 @@ use tokio::sync::Mutex;
 pub type SessionId = [u8; 32];
 
 /// One session's state, evolving as RPCs land.
+///
+/// Every active variant carries `asset_byte` so that CloseSession (and
+/// any other late-stage handler) can route to the right per-asset
+/// state without rediscovering it from request fields. Cleaner than
+/// a parallel "session asset" map.
 pub enum SessionEntry {
     /// Presign protocol is live; coordinator pumping.
     PresignDriver {
@@ -36,6 +41,7 @@ pub enum SessionEntry {
         tweaked_pk: AffinePoint,
         participants: Vec<cait_sith::protocol::Participant>,
         me: cait_sith::protocol::Participant,
+        asset_byte: u8,
     },
 
     /// Presign returned; PresignOutput stashed locally awaiting Sign open.
@@ -46,18 +52,21 @@ pub enum SessionEntry {
         tweaked_pk: AffinePoint,
         participants: Vec<cait_sith::protocol::Participant>,
         me: cait_sith::protocol::Participant,
+        asset_byte: u8,
     },
 
     /// Sign protocol is live; coordinator pumping.
     SignDriver {
         protocol: Box<dyn Protocol<Output = FullSignature<Secp256k1>> + Send>,
         tweaked_pk: AffinePoint,
+        asset_byte: u8,
     },
 
     /// Sign returned; final signature ready for CloseSession to drain.
     SignedReady {
         signature: FullSignature<Secp256k1>,
         tweaked_pk: AffinePoint,
+        asset_byte: u8,
     },
 
     /// Terminal error in either phase. CloseSession returns the message.

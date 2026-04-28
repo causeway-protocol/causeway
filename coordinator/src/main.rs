@@ -78,38 +78,21 @@ async fn main() -> Result<()> {
     // Coordinator runs BTC-only when not present.
     let eth_pk_path = std::env::var("CAUSEWAY_ETH_PUBLIC_KEY_PATH")
         .unwrap_or_else(|_| "/var/causeway/eth-public-key.hex".into());
-    let eth_vault_pubkey: Option<[u8; 33]> = match std::fs::read_to_string(&eth_pk_path) {
-        Ok(hex_str) => match hex::decode(hex_str.trim()) {
-            Ok(bytes) if bytes.len() == 33 => {
-                let mut arr = [0u8; 33];
-                arr.copy_from_slice(&bytes);
-                tracing::info!(path = %eth_pk_path, "ETH vault pubkey loaded");
-                Some(arr)
-            }
-            Ok(bytes) => {
-                tracing::warn!(
-                    path = %eth_pk_path,
-                    len = bytes.len(),
-                    "ETH vault pubkey wrong length, ignoring"
-                );
-                None
-            }
-            Err(e) => {
-                tracing::warn!(error = %e, "ETH vault pubkey hex decode failed");
-                None
-            }
-        },
-        Err(_) => {
-            tracing::info!(path = %eth_pk_path, "no ETH vault pubkey present; running BTC-only");
-            None
-        }
-    };
+    let eth_vault_pubkey = load_optional_compressed_pubkey(&eth_pk_path, "ETH");
+
+    // Optional ZEC-T vault pubkey. Same shape as ETH; loaded
+    // independently so a coordinator can serve ETH-only, ZEC-only, or
+    // both depending on which bootstraps were run.
+    let zec_pk_path = std::env::var("CAUSEWAY_ZEC_PUBLIC_KEY_PATH")
+        .unwrap_or_else(|_| "/var/causeway/zec-public-key.hex".into());
+    let zec_vault_pubkey = load_optional_compressed_pubkey(&zec_pk_path, "ZEC");
 
     let svc = ControlService::new(
         operator_endpoints,
         Arc::new(public_key_package),
         tenant_program_id,
         eth_vault_pubkey,
+        zec_vault_pubkey,
     );
     tracing::info!(%addr, "coordinator control gRPC listening");
     Server::builder()
@@ -118,6 +101,43 @@ async fn main() -> Result<()> {
         .await
         .context("coordinator gRPC server")?;
     Ok(())
+}
+
+/// Read a 33-byte compressed secp256k1 public key from a hex file.
+/// Returns `None` (with a tracing log) when the file is missing or
+/// malformed — coordinator boots happily without per-asset bootstrap.
+fn load_optional_compressed_pubkey(path: &str, label: &str) -> Option<[u8; 33]> {
+    match std::fs::read_to_string(path) {
+        Ok(hex_str) => match hex::decode(hex_str.trim()) {
+            Ok(bytes) if bytes.len() == 33 => {
+                let mut arr = [0u8; 33];
+                arr.copy_from_slice(&bytes);
+                tracing::info!(path = %path, asset = label, "vault pubkey loaded");
+                Some(arr)
+            }
+            Ok(bytes) => {
+                tracing::warn!(
+                    path = %path,
+                    asset = label,
+                    len = bytes.len(),
+                    "vault pubkey wrong length, ignoring"
+                );
+                None
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, asset = label, "vault pubkey hex decode failed");
+                None
+            }
+        },
+        Err(_) => {
+            tracing::info!(
+                path = %path,
+                asset = label,
+                "no vault pubkey present; this asset disabled on this coordinator"
+            );
+            None
+        }
+    }
 }
 
 fn decode_bs58_32(s: &str) -> Result<[u8; 32]> {

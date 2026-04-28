@@ -57,6 +57,10 @@ pub struct EcdsaOperatorAttestation {
 
 pub struct EcdsaOrchestratorInputs<'a> {
     pub session_id: [u8; 32],
+    /// Causeway AssetId byte: 1=Eth, 2=ZecT. Routes to the right
+    /// per-operator share store + drives the Causeway tweak's asset
+    /// input.
+    pub asset: u8,
     pub vault: &'a [u8; 32],
     pub tenant_program_id: &'a [u8; 32],
     pub derivation_path_canonical: &'a [u8],
@@ -65,7 +69,7 @@ pub struct EcdsaOrchestratorInputs<'a> {
     /// Bitmask byte encoding which of the 7 operator slots are in
     /// the signing subset. Ascending operator-index order.
     pub participating_bitmask: u8,
-    /// ETH-side signing target — keccak256(rlp(eip1559_tx)).
+    /// Asset-specific signing digest (keccak256 for ETH, ZIP-244 for ZEC).
     pub msg_hash: &'a [u8; 32],
     /// Per-operator gRPC endpoints, indexed 0..=6.
     pub endpoints: &'a [String; 7],
@@ -140,6 +144,7 @@ pub async fn run_ecdsa_signing_round(inputs: EcdsaOrchestratorInputs<'_>) -> Res
             triple0_pub: triples.triple0_pub_wire.clone(),
             triple1_share: triples.triple1_shares[i].clone(),
             triple1_pub: triples.triple1_pub_wire.clone(),
+            asset: inputs.asset as u32,
         };
         let resp = client
             .open_presign_session(req)

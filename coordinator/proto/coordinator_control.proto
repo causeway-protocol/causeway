@@ -41,13 +41,15 @@ message RunSigningRoundResponse {
   string error_message = 5;    // populated when success=false
 }
 
-// ETH (cait-sith threshold ECDSA) flavour of RunSigningRound.
-// Carries the same context shape but the response includes ETH-
-// specific fields the CLI needs for `complete_signing_eth` ix
-// construction (eth addresses for the secp256k1_program sysvar walk).
-message RunEthSigningRoundRequest {
+// ECDSA flavour of RunSigningRound (cait-sith threshold ECDSA over
+// secp256k1). Same RPC handles both ETH (asset=1) and ZEC-T (asset=2)
+// — the operator-side attestation flow is asset-agnostic above the
+// sighash layer; the CLI feeds asset-specific sighashes (keccak256
+// for ETH, ZIP-244 for ZEC) but the protocol below that doesn't
+// care.
+message RunEcdsaSigningRoundRequest {
   bytes signing_request_pda = 1;       // 32 bytes
-  bytes msg_hash = 2;                  // 32 bytes; keccak256(rlp(eip1559_tx))
+  bytes msg_hash = 2;                  // 32 bytes; the asset's sighash
   bytes derivation_path_canonical = 3;
   bytes derivation_path_hash = 4;      // 32 bytes
   uint32 attempt_index = 5;
@@ -55,32 +57,43 @@ message RunEthSigningRoundRequest {
   bytes vault = 7;                     // 32 bytes
   bytes tenant_program_id = 8;         // 32 bytes
   uint32 epoch = 9;
-  uint32 sighash_kind = 10;            // EthEip1559 = 1
+  uint32 sighash_kind = 10;            // 3=EthEip1559, 4=ZecTransparentZip244
   // Tenant authority PDA (CLI-derived from tenant_program_id, asset
   // byte, derivation_path_hash). Equals `signing_request.tenant`
   // on-chain. Operators need this to compute the I4 payload_hash.
   bytes tenant_authority_pda = 11;     // 32 bytes
+  // AssetId byte: 1=Eth, 2=ZecT. Routes to the right operator share
+  // store + drives the Causeway tweak's asset-byte input. Reusing
+  // the ECDSA pipeline for both means we don't fork the protocol;
+  // only the off-chain construction (sighash builder, address
+  // derivation, broadcast format) differs.
+  uint32 asset = 12;
 }
 
-message OperatorEthAttestation {
+message OperatorEcdsaAttestation {
   uint32 participant_index = 1;
-  bytes ed25519_signature = 2;         // 64 bytes — secp256k1 ECDSA over I4 payload
+  // 65-byte recoverable ECDSA over I4 payload (r∥s∥v).
+  bytes ed25519_signature = 2;
   bytes identity_pubkey = 3;           // 32 bytes — Ed25519 (kept for parity with BTC)
-  bytes eth_address = 4;               // 20 bytes — what the on-chain precompile sees
+  // 20-byte hash of the operator's secp256k1 identity pubkey. For
+  // ETH this matches `vault.eth_operator_address(idx)`; for ZEC the
+  // same accessor reads back the same per-operator identity address
+  // (we deliberately reuse the ETH pack scheme).
+  bytes eth_address = 4;
 }
 
-message RunEthSigningRoundResponse {
+message RunEcdsaSigningRoundResponse {
   bool success = 1;
   bytes round_id = 2;                  // 32 bytes (= session_id)
   bytes signature_r = 3;               // 32 bytes
   bytes signature_s = 4;               // 32 bytes
-  uint32 recovery_byte = 5;            // 0 or 1
+  uint32 recovery_byte = 5;            // 0 or 1; meaningful for ETH, ignored for ZEC DER
   bytes tweaked_pubkey_compressed = 6; // 33 bytes
-  repeated OperatorEthAttestation attestations = 7;
+  repeated OperatorEcdsaAttestation attestations = 7;
   string error_message = 8;
 }
 
 service CoordinatorControl {
   rpc RunSigningRound(RunSigningRoundRequest) returns (RunSigningRoundResponse);
-  rpc RunEthSigningRound(RunEthSigningRoundRequest) returns (RunEthSigningRoundResponse);
+  rpc RunEcdsaSigningRound(RunEcdsaSigningRoundRequest) returns (RunEcdsaSigningRoundResponse);
 }

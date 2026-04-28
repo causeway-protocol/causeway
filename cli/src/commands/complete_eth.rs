@@ -40,7 +40,7 @@ pub mod proto {
 }
 
 use proto::coordinator_control_client::CoordinatorControlClient;
-use proto::RunEthSigningRoundRequest;
+use proto::RunEcdsaSigningRoundRequest;
 
 #[allow(clippy::too_many_arguments)]
 pub async fn run(
@@ -126,7 +126,7 @@ pub async fn run(
     let mut client = CoordinatorControlClient::connect(url.clone())
         .await
         .with_context(|| format!("connect coordinator at {url}"))?;
-    let req = RunEthSigningRoundRequest {
+    let req = RunEcdsaSigningRoundRequest {
         signing_request_pda: signing_request_pda.to_bytes().to_vec(),
         msg_hash: sighash.to_vec(),
         derivation_path_canonical: path_canonical.clone(),
@@ -138,6 +138,7 @@ pub async fn run(
         epoch: 1,
         sighash_kind: 3, // EthEip1559
         tenant_authority_pda: tenant_authority.to_bytes().to_vec(),
+        asset: 1, // AssetId::Eth
     };
     println!();
     println!(
@@ -146,9 +147,9 @@ pub async fn run(
         url
     );
     let resp = client
-        .run_eth_signing_round(req)
+        .run_ecdsa_signing_round(req)
         .await
-        .context("RunEthSigningRound RPC")?
+        .context("RunEcdsaSigningRound RPC")?
         .into_inner();
     if !resp.success {
         return Err(anyhow!("coordinator failure: {}", resp.error_message));

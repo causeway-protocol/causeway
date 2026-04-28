@@ -38,9 +38,21 @@ pub fn compute_eth_causeway_tweak(
     tenant_program_id: &[u8; 32],
     derivation_path_canonical: &[u8],
 ) -> Scalar {
+    compute_ecdsa_causeway_tweak(ASSET_BYTE_ETH, tenant_program_id, derivation_path_canonical)
+}
+
+/// Generalised tweak that takes the asset byte explicitly. ETH = 1,
+/// ZecT = 2; same hash domain otherwise. Distinct asset bytes →
+/// distinct tweaks → distinct tweaked verifying keys, even from the
+/// same threshold pubkey + tenant + path.
+pub fn compute_ecdsa_causeway_tweak(
+    asset_byte: u8,
+    tenant_program_id: &[u8; 32],
+    derivation_path_canonical: &[u8],
+) -> Scalar {
     let mut hasher = Sha256::new();
     hasher.update(b"causeway:tweak:v1");
-    hasher.update([ASSET_BYTE_ETH]);
+    hasher.update([asset_byte]);
     hasher.update(tenant_program_id);
     hasher.update(derivation_path_canonical);
     let bytes = hasher.finalize();
@@ -60,9 +72,14 @@ pub fn apply_tweak(kp: &KeygenOutput<Secp256k1>, tweak: Scalar) -> KeygenOutput<
 /// Build a fresh presign Protocol for this operator with the tenant
 /// tweak applied. The caller wraps the returned Protocol in a
 /// `SessionEntry::PresignDriver` and pumps it via gRPC.
+///
+/// `asset_byte` parameterizes the Causeway tweak (1=Eth, 2=ZecT) so
+/// the tweaked verifying key matches the address derivation the CLI
+/// performed for the corresponding asset.
 #[allow(clippy::too_many_arguments)]
 pub fn build_presign_driver(
     keygen_out: &KeygenOutput<Secp256k1>,
+    asset_byte: u8,
     me: Participant,
     participants: &[Participant],
     threshold: usize,
@@ -78,7 +95,11 @@ pub fn build_presign_driver(
     ),
     InitializationError,
 > {
-    let tweak = compute_eth_causeway_tweak(tenant_program_id, derivation_path_canonical);
+    let tweak = compute_ecdsa_causeway_tweak(
+        asset_byte,
+        tenant_program_id,
+        derivation_path_canonical,
+    );
     let tweaked = apply_tweak(keygen_out, tweak);
     let tweaked_pk = tweaked.public_key;
 
