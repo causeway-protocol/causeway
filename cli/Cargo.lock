@@ -1699,6 +1699,7 @@ dependencies = [
  "alloy-rlp",
  "anyhow",
  "bitcoin",
+ "blake2b_simd",
  "borsh 1.6.1",
  "bs58",
  "cait-sith",

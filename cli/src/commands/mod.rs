@@ -6,6 +6,7 @@ pub mod bootstrap_operators_eth;
 pub mod bootstrap_operators_zec;
 pub mod broadcast;
 pub mod broadcast_eth;
+pub mod broadcast_zec;
 pub mod complete_eth;
 pub mod complete_zec;
 pub mod eth_address;

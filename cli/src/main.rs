@@ -196,6 +196,38 @@ enum Cmd {
         #[arg(long, default_value = "anvil")]
         network: String,
     },
+    /// Read the on-chain SigningRequest, decode `EcdsaDer`, inject
+    /// the aggregate signature + vault pubkey into the unsigned v5
+    /// transparent tx's scriptSig, and broadcast via lightwalletd.
+    BroadcastZec {
+        #[arg(long)]
+        request_id: String,
+        #[arg(long)]
+        user_pubkey: String,
+        #[arg(long, default_value = "./bootstrap")]
+        bootstrap_dir: std::path::PathBuf,
+        /// `testnet` (default), `mainnet`, `host:port`, or literal URL.
+        #[arg(long, default_value = "testnet")]
+        network: String,
+    },
+    /// `complete-zec` followed immediately by `broadcast-zec` —
+    /// same flow, shorter to type.
+    CompleteAndBroadcastZec {
+        #[arg(long)]
+        request_id: String,
+        #[arg(long)]
+        user_pubkey: String,
+        #[arg(long, default_value_t = 0b0011111u8)]
+        bitmask: u8,
+        #[arg(long, default_value = "localhost:50090")]
+        coordinator: String,
+        #[arg(long, default_value = "./bootstrap")]
+        bootstrap_dir: std::path::PathBuf,
+        #[arg(long, default_value = "./bootstrap/payer.json")]
+        payer: std::path::PathBuf,
+        #[arg(long, default_value = "testnet")]
+        network: String,
+    },
     /// Drive 5-of-7 threshold ECDSA via the coordinator and submit
     /// `complete_signing` (ETH audit trail) on Solana. Stops there;
     /// `broadcast-eth` reads the on-chain sig and ships to anvil.
@@ -539,6 +571,51 @@ async fn main() -> Result<()> {
             commands::broadcast_eth::run(
                 &bootstrap_dir,
                 &eth_url,
+                &cfg.solana_rpc_url,
+                &request_id,
+                &user_pubkey,
+            )
+            .await?;
+        }
+        Cmd::BroadcastZec {
+            request_id,
+            user_pubkey,
+            bootstrap_dir,
+            network,
+        } => {
+            let lwd_url = zec_rpc::resolve_lightwalletd_url(&network)?;
+            commands::broadcast_zec::run(
+                &bootstrap_dir,
+                &lwd_url,
+                &cfg.solana_rpc_url,
+                &request_id,
+                &user_pubkey,
+            )
+            .await?;
+        }
+        Cmd::CompleteAndBroadcastZec {
+            request_id,
+            user_pubkey,
+            bitmask,
+            coordinator,
+            bootstrap_dir,
+            payer,
+            network,
+        } => {
+            commands::complete_zec::run(
+                &bootstrap_dir,
+                &coordinator,
+                &cfg.solana_rpc_url,
+                &payer,
+                &request_id,
+                bitmask,
+                &user_pubkey,
+            )
+            .await?;
+            let lwd_url = zec_rpc::resolve_lightwalletd_url(&network)?;
+            commands::broadcast_zec::run(
+                &bootstrap_dir,
+                &lwd_url,
                 &cfg.solana_rpc_url,
                 &request_id,
                 &user_pubkey,

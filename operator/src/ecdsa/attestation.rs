@@ -83,3 +83,39 @@ pub fn pack_eth_signature_blob(r: &[u8; 32], s: &[u8; 32], v: u8) -> ([u8; 80], 
     blob[64] = v;
     (blob, 65)
 }
+
+/// Pack the DER-encoded ECDSA signature (70-72 bytes) into the
+/// 80-byte signature_blob slot. Returns the blob plus the active
+/// length. Used for ZEC-T attestations — the on-chain handler stores
+/// this DER blob as the aggregate signature, and `broadcast-zec`
+/// reads it back, prepends the SIGHASH_ALL byte, and pushes into the
+/// scriptSig of input 0 of the v5 transparent tx.
+pub fn pack_zec_signature_blob(der_bytes: &[u8]) -> Result<([u8; 80], u8), String> {
+    if !(70..=72).contains(&der_bytes.len()) {
+        return Err(format!(
+            "DER signature length {} out of range [70, 72]",
+            der_bytes.len()
+        ));
+    }
+    let mut blob = [0u8; 80];
+    blob[..der_bytes.len()].copy_from_slice(der_bytes);
+    Ok((blob, der_bytes.len() as u8))
+}
+
+/// Build the DER aggregate signature_blob from raw (r, s) — applies
+/// low-S normalization en route. cait-sith's threshold sign returns
+/// raw scalars without enforcing low-S, so we MUST normalize before
+/// DER-encoding (BIP-66 / Zcash consensus rejects high-S).
+pub fn pack_zec_signature_blob_from_rs(r: &[u8; 32], s: &[u8; 32]) -> Result<([u8; 80], u8), String> {
+    use k256::ecdsa::Signature;
+    use k256::elliptic_curve::scalar::FromUintUnchecked;
+    use k256::{Scalar, U256};
+
+    let r_scalar = Scalar::from_uint_unchecked(U256::from_be_slice(r));
+    let s_scalar = Scalar::from_uint_unchecked(U256::from_be_slice(s));
+    let raw = Signature::from_scalars(r_scalar, s_scalar)
+        .map_err(|e| format!("invalid (r, s): {e}"))?;
+    let normalized = raw.normalize_s().unwrap_or(raw);
+    let der = normalized.to_der();
+    pack_zec_signature_blob(der.as_bytes())
+}

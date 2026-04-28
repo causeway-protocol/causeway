@@ -125,6 +125,30 @@ pub fn eth_tx_link(tx_hash_hex: &str, eth_rpc_url: &str) -> String {
     )
 }
 
+/// Format a Zcash explorer URL for a tx hash.
+pub fn zec_tx_link(tx_hash_hex: &str, network: &str) -> String {
+    match network {
+        "testnet" => format!("https://blockexplorer.one/zcash/testnet/tx/{}", tx_hash_hex),
+        "mainnet" => format!("https://blockexplorer.one/zcash/mainnet/tx/{}", tx_hash_hex),
+        other => format!("(network {other}) txid: {tx_hash_hex}"),
+    }
+}
+
+/// Format a Zcash explorer URL for a transparent address.
+pub fn zec_address_link(t_address: &str, network: &str) -> String {
+    match network {
+        "testnet" => format!(
+            "https://blockexplorer.one/zcash/testnet/address/{}",
+            t_address
+        ),
+        "mainnet" => format!(
+            "https://blockexplorer.one/zcash/mainnet/address/{}",
+            t_address
+        ),
+        other => format!("(network {other}) {}", t_address),
+    }
+}
+
 /// Format an ETH address explorer URL.
 pub fn eth_address_link(address_eip55: &str, eth_rpc_url: &str) -> String {
     if eth_rpc_url.contains("sepolia") {

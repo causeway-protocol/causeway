@@ -16,7 +16,10 @@ use tokio::sync::Mutex;
 use tonic::{Request, Response, Status};
 
 use crate::attestation::AttestationInputs;
-use super::attestation::{eth_address_from_secret, pack_eth_signature_blob, sign_eth_attestation};
+use super::attestation::{
+    eth_address_from_secret, pack_eth_signature_blob, pack_zec_signature_blob_from_rs,
+    sign_eth_attestation,
+};
 use super::presign_session::build_presign_driver;
 use super::session_store::{EcdsaSessionStore, SessionEntry, SessionId};
 use super::sign_session::{build_sign_driver, scalar_from_be_bytes};
@@ -526,13 +529,25 @@ impl OperatorEcdsa for OperatorEcdsaService {
         })?;
         let _ = req.recovery_byte; // intentionally ignored
 
-        // Build the FULL I4 payload binding (r, s, v) plus the
-        // request's vault/tenant/path/sighash. The secp256k1 precompile
-        // recovers a pubkey from (sig, keccak(payload_hash)) — if any
-        // of these inputs differ from what the on-chain handler
-        // recomputes, the recovered address won't match this
-        // operator's address → InvalidSignature.
-        let (sig_blob, sig_len) = pack_eth_signature_blob(&r_bytes, &s_bytes, recovery_byte);
+        // Build the FULL I4 payload binding the asset-specific
+        // signature_blob plus the request's vault/tenant/path/sighash.
+        // The secp256k1 precompile recovers a pubkey from
+        // (sig, keccak(payload_hash)) — if ANY of these inputs differ
+        // from what the on-chain handler recomputes, the recovered
+        // address won't match this operator's address → the precompile
+        // bounces with InvalidSignature.
+        //
+        // For ZEC the on-chain blob is the DER aggregate (70-72 bytes
+        // after low-S normalization); for ETH it's the 65-byte
+        // recoverable form. Different bytes → different payload_hash
+        // for the SAME (r, s, v), which is fine because the on-chain
+        // side computes its payload_hash with the matching format.
+        let (sig_blob, sig_len) = match asset_byte {
+            1 => pack_eth_signature_blob(&r_bytes, &s_bytes, recovery_byte),
+            2 => pack_zec_signature_blob_from_rs(&r_bytes, &s_bytes)
+                .map_err(|e| Status::internal(format!("zec sig pack: {e}")))?,
+            _ => unreachable!("asset_byte validated earlier"),
+        };
 
         let zeros32 = [0u8; 32];
         let participating = bitmask_to_bools(bitmask_byte);
