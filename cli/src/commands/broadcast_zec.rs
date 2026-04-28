@@ -179,6 +179,14 @@ pub async fn run(
         "explorer:",
         &ui::dim(&ui::zec_tx_link(&txid_hex, &pending.network)),
     );
+    ui::step(
+        "from address:",
+        &ui::dim(&ui::zec_address_link(&pending.vault_t_address, &pending.network)),
+    );
+    ui::step(
+        "to address:",
+        &ui::dim(&ui::zec_address_link(&pending.destination_t_address, &pending.network)),
+    );
 
     // Wait briefly for inclusion. Zcash testnet has ~75s blocks; allow
     // up to 5 minutes before we declare a timeout.

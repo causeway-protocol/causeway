@@ -21,18 +21,7 @@ pub fn run(bootstrap_dir: &Path, user_keypair_path: &Path, network: &str) -> Res
     let (pkh, t_address, tweaked_compressed) =
         derive_user_zec_address(bootstrap_dir, &user.pubkey(), network)?;
 
-    let explorer = match network {
-        "testnet" => format!(
-            "https://blockexplorer.one/zcash/testnet/address/{}",
-            t_address
-        ),
-        "mainnet" => format!(
-            "https://blockexplorer.one/zcash/mainnet/address/{}",
-            t_address
-        ),
-        "regtest" => format!("(local regtest; no public explorer) {}", t_address),
-        other => format!("(no explorer for {other}) {}", t_address),
-    };
+    let explorer = ui::zec_address_link(&t_address, network);
 
     ui::banner("Open ZEC Vault");
     ui::step("user pubkey:", &ui::cyan(&user.pubkey().to_string()));

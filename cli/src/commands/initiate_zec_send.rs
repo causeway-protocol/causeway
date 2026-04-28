@@ -80,6 +80,10 @@ pub async fn run(
     ui::step("signer pubkey:", &ui::cyan(&user.pubkey().to_string()));
     ui::step("vault path pubkey:", &ui::cyan(&path_pubkey.to_string()));
     ui::step("vault t-address:", &ui::bold(&vault_t_address));
+    ui::step(
+        "vault explorer:",
+        &ui::dim(&ui::zec_address_link(&vault_t_address, network)),
+    );
     ui::step("destination:", destination);
     ui::step("amount (zat):", &amount_zat.to_string());
     ui::step(
