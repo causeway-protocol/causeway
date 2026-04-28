@@ -133,6 +133,8 @@ services:
       CAUSEWAY_OPERATOR_IDENTITY_PATH: /var/causeway/identities/operator-0.key
       CAUSEWAY_OPERATOR_ETH_SHARE_PATH: /var/causeway/eth-shares/operator-0.json
       CAUSEWAY_OPERATOR_ETH_IDENTITY_PATH: /var/causeway/eth-identities/operator-0.key
+      CAUSEWAY_OPERATOR_ZEC_SHARE_PATH: /var/causeway/zec-shares/operator-0.json
+      CAUSEWAY_OPERATOR_ZEC_IDENTITY_PATH: /var/causeway/zec-identities/operator-0.key
       CAUSEWAY_SOLANA_RPC_URL: http://solana-validator:8899
       RUST_LOG: info,causeway_operator=debug
     volumes:
@@ -140,6 +142,8 @@ services:
       - ./bootstrap/identities:/var/causeway/identities:ro
       - ./bootstrap/eth-shares:/var/causeway/eth-shares:ro
       - ./bootstrap/eth-identities:/var/causeway/eth-identities:ro
+      - ./bootstrap/zec-shares:/var/causeway/zec-shares:ro
+      - ./bootstrap/zec-identities:/var/causeway/zec-identities:ro
     ports:
       - "50051:50051"
 
@@ -154,6 +158,8 @@ services:
       CAUSEWAY_OPERATOR_IDENTITY_PATH: /var/causeway/identities/operator-1.key
       CAUSEWAY_OPERATOR_ETH_SHARE_PATH: /var/causeway/eth-shares/operator-1.json
       CAUSEWAY_OPERATOR_ETH_IDENTITY_PATH: /var/causeway/eth-identities/operator-1.key
+      CAUSEWAY_OPERATOR_ZEC_SHARE_PATH: /var/causeway/zec-shares/operator-1.json
+      CAUSEWAY_OPERATOR_ZEC_IDENTITY_PATH: /var/causeway/zec-identities/operator-1.key
       CAUSEWAY_SOLANA_RPC_URL: http://solana-validator:8899
       RUST_LOG: info,causeway_operator=debug
     volumes:
@@ -161,6 +167,8 @@ services:
       - ./bootstrap/identities:/var/causeway/identities:ro
       - ./bootstrap/eth-shares:/var/causeway/eth-shares:ro
       - ./bootstrap/eth-identities:/var/causeway/eth-identities:ro
+      - ./bootstrap/zec-shares:/var/causeway/zec-shares:ro
+      - ./bootstrap/zec-identities:/var/causeway/zec-identities:ro
     ports: ["50052:50052"]
 
   operator-2:
@@ -174,6 +182,8 @@ services:
       CAUSEWAY_OPERATOR_IDENTITY_PATH: /var/causeway/identities/operator-2.key
       CAUSEWAY_OPERATOR_ETH_SHARE_PATH: /var/causeway/eth-shares/operator-2.json
       CAUSEWAY_OPERATOR_ETH_IDENTITY_PATH: /var/causeway/eth-identities/operator-2.key
+      CAUSEWAY_OPERATOR_ZEC_SHARE_PATH: /var/causeway/zec-shares/operator-2.json
+      CAUSEWAY_OPERATOR_ZEC_IDENTITY_PATH: /var/causeway/zec-identities/operator-2.key
       CAUSEWAY_SOLANA_RPC_URL: http://solana-validator:8899
       RUST_LOG: info,causeway_operator=debug
     volumes:
@@ -181,6 +191,8 @@ services:
       - ./bootstrap/identities:/var/causeway/identities:ro
       - ./bootstrap/eth-shares:/var/causeway/eth-shares:ro
       - ./bootstrap/eth-identities:/var/causeway/eth-identities:ro
+      - ./bootstrap/zec-shares:/var/causeway/zec-shares:ro
+      - ./bootstrap/zec-identities:/var/causeway/zec-identities:ro
     ports: ["50053:50053"]
 
   operator-3:
@@ -194,6 +206,8 @@ services:
       CAUSEWAY_OPERATOR_IDENTITY_PATH: /var/causeway/identities/operator-3.key
       CAUSEWAY_OPERATOR_ETH_SHARE_PATH: /var/causeway/eth-shares/operator-3.json
       CAUSEWAY_OPERATOR_ETH_IDENTITY_PATH: /var/causeway/eth-identities/operator-3.key
+      CAUSEWAY_OPERATOR_ZEC_SHARE_PATH: /var/causeway/zec-shares/operator-3.json
+      CAUSEWAY_OPERATOR_ZEC_IDENTITY_PATH: /var/causeway/zec-identities/operator-3.key
       CAUSEWAY_SOLANA_RPC_URL: http://solana-validator:8899
       RUST_LOG: info,causeway_operator=debug
     volumes:
@@ -201,6 +215,8 @@ services:
       - ./bootstrap/identities:/var/causeway/identities:ro
       - ./bootstrap/eth-shares:/var/causeway/eth-shares:ro
       - ./bootstrap/eth-identities:/var/causeway/eth-identities:ro
+      - ./bootstrap/zec-shares:/var/causeway/zec-shares:ro
+      - ./bootstrap/zec-identities:/var/causeway/zec-identities:ro
     ports: ["50054:50054"]
 
   operator-4:
@@ -214,6 +230,8 @@ services:
       CAUSEWAY_OPERATOR_IDENTITY_PATH: /var/causeway/identities/operator-4.key
       CAUSEWAY_OPERATOR_ETH_SHARE_PATH: /var/causeway/eth-shares/operator-4.json
       CAUSEWAY_OPERATOR_ETH_IDENTITY_PATH: /var/causeway/eth-identities/operator-4.key
+      CAUSEWAY_OPERATOR_ZEC_SHARE_PATH: /var/causeway/zec-shares/operator-4.json
+      CAUSEWAY_OPERATOR_ZEC_IDENTITY_PATH: /var/causeway/zec-identities/operator-4.key
       CAUSEWAY_SOLANA_RPC_URL: http://solana-validator:8899
       RUST_LOG: info,causeway_operator=debug
     volumes:
@@ -221,6 +239,8 @@ services:
       - ./bootstrap/identities:/var/causeway/identities:ro
       - ./bootstrap/eth-shares:/var/causeway/eth-shares:ro
       - ./bootstrap/eth-identities:/var/causeway/eth-identities:ro
+      - ./bootstrap/zec-shares:/var/causeway/zec-shares:ro
+      - ./bootstrap/zec-identities:/var/causeway/zec-identities:ro
     ports: ["50055:50055"]
 
   operator-5:
@@ -234,6 +254,8 @@ services:
       CAUSEWAY_OPERATOR_IDENTITY_PATH: /var/causeway/identities/operator-5.key
       CAUSEWAY_OPERATOR_ETH_SHARE_PATH: /var/causeway/eth-shares/operator-5.json
       CAUSEWAY_OPERATOR_ETH_IDENTITY_PATH: /var/causeway/eth-identities/operator-5.key
+      CAUSEWAY_OPERATOR_ZEC_SHARE_PATH: /var/causeway/zec-shares/operator-5.json
+      CAUSEWAY_OPERATOR_ZEC_IDENTITY_PATH: /var/causeway/zec-identities/operator-5.key
       CAUSEWAY_SOLANA_RPC_URL: http://solana-validator:8899
       RUST_LOG: info,causeway_operator=debug
     volumes:
@@ -241,6 +263,8 @@ services:
       - ./bootstrap/identities:/var/causeway/identities:ro
       - ./bootstrap/eth-shares:/var/causeway/eth-shares:ro
       - ./bootstrap/eth-identities:/var/causeway/eth-identities:ro
+      - ./bootstrap/zec-shares:/var/causeway/zec-shares:ro
+      - ./bootstrap/zec-identities:/var/causeway/zec-identities:ro
     ports: ["50056:50056"]
 
   operator-6:
@@ -254,6 +278,8 @@ services:
       CAUSEWAY_OPERATOR_IDENTITY_PATH: /var/causeway/identities/operator-6.key
       CAUSEWAY_OPERATOR_ETH_SHARE_PATH: /var/causeway/eth-shares/operator-6.json
       CAUSEWAY_OPERATOR_ETH_IDENTITY_PATH: /var/causeway/eth-identities/operator-6.key
+      CAUSEWAY_OPERATOR_ZEC_SHARE_PATH: /var/causeway/zec-shares/operator-6.json
+      CAUSEWAY_OPERATOR_ZEC_IDENTITY_PATH: /var/causeway/zec-identities/operator-6.key
       CAUSEWAY_SOLANA_RPC_URL: http://solana-validator:8899
       RUST_LOG: info,causeway_operator=debug
     volumes:
@@ -261,6 +287,8 @@ services:
       - ./bootstrap/identities:/var/causeway/identities:ro
       - ./bootstrap/eth-shares:/var/causeway/eth-shares:ro
       - ./bootstrap/eth-identities:/var/causeway/eth-identities:ro
+      - ./bootstrap/zec-shares:/var/causeway/zec-shares:ro
+      - ./bootstrap/zec-identities:/var/causeway/zec-identities:ro
     ports: ["50057:50057"]
 
   # -----------------------------------------------------------------
@@ -291,10 +319,12 @@ services:
       CAUSEWAY_BITCOIND_RPC: http://causeway:causeway_dev@bitcoind:48332
       CAUSEWAY_PUBLIC_KEY_PACKAGE_PATH: /var/causeway/public-key-package.hex
       CAUSEWAY_ETH_PUBLIC_KEY_PATH: /var/causeway/eth-public-key.hex
+      CAUSEWAY_ZEC_PUBLIC_KEY_PATH: /var/causeway/zec-public-key.hex
       RUST_LOG: info,causeway_coordinator=debug
     volumes:
       - ./bootstrap/public-key-package.hex:/var/causeway/public-key-package.hex:ro
       - ./bootstrap/public-key-eth.hex:/var/causeway/eth-public-key.hex:ro
+      - ./bootstrap/public-key-zec.hex:/var/causeway/zec-public-key.hex:ro
     ports:
       - "50090:50090"
 
@@ -317,10 +347,12 @@ services:
       CAUSEWAY_BITCOIND_RPC: http://causeway:causeway_dev@bitcoind:48332
       CAUSEWAY_PUBLIC_KEY_PACKAGE_PATH: /var/causeway/public-key-package.hex
       CAUSEWAY_ETH_PUBLIC_KEY_PATH: /var/causeway/eth-public-key.hex
+      CAUSEWAY_ZEC_PUBLIC_KEY_PATH: /var/causeway/zec-public-key.hex
       RUST_LOG: info,causeway_coordinator=debug
     volumes:
       - ./bootstrap/public-key-package.hex:/var/causeway/public-key-package.hex:ro
       - ./bootstrap/public-key-eth.hex:/var/causeway/eth-public-key.hex:ro
+      - ./bootstrap/public-key-zec.hex:/var/causeway/zec-public-key.hex:ro
     ports:
       - "50091:50091"
 
