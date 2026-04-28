@@ -59,7 +59,15 @@ use ::transparent::sighash::{SighashType, TransparentAuthorizingContext};
 /// `logical_actions = max(1, 1) = 1`, so `fee = 2 * 5000 = 10_000`.
 pub const ZIP_317_DEMO_FEE_ZAT: u64 = 10_000;
 
-/// Inputs the CLI gathers to build a 1-in / 1-out v5 transparent send.
+/// Inputs the CLI gathers to build a 1-in / (1 or 2)-out v5
+/// transparent send.
+///
+/// One input always (M1.2 single-UTXO scope). Either one output (when
+/// `input_value == output_value + fee` exactly — rare with arbitrary
+/// faucet drips) or two outputs (recipient + change back to the vault
+/// address — the wallet-standard case). Change goes back to the same
+/// `vault_change_script_pubkey` so the vault accumulates change
+/// across sends.
 #[derive(Debug, Clone)]
 pub struct ZecSendPlan {
     /// Prevout the vault is spending — `(txid, vout_index)`.
@@ -71,6 +79,10 @@ pub struct ZecSendPlan {
     /// Recipient's P2PKH script_pubkey.
     pub output_script_pubkey: Vec<u8>,
     pub output_value_zat: u64,
+    /// Optional change output. `Some((script, value))` adds a second
+    /// output back to the vault address with the leftover after fee.
+    /// None when the input value matches output + fee exactly.
+    pub change_output: Option<(Vec<u8>, u64)>,
     pub lock_time: u32,
     pub expiry_height: u32,
     /// Network branch ID, fetched from lightwalletd's
@@ -146,18 +158,25 @@ pub fn build_unsigned_v5_bytes(plan: &ZecSendPlan) -> Result<Vec<u8>> {
     buf.extend_from_slice(&plan.lock_time.to_le_bytes());
     buf.extend_from_slice(&plan.expiry_height.to_le_bytes());
 
-    // transparent: 1 input, 1 output
+    // transparent: 1 input, 1 or 2 outputs
     CompactSize::write(&mut buf, 1usize)?;
     // input 0
     buf.extend_from_slice(&plan.prev_outpoint_txid);
     buf.extend_from_slice(&plan.prev_outpoint_index.to_le_bytes());
     CompactSize::write(&mut buf, 0usize)?; // empty scriptSig
     buf.extend_from_slice(&0xFFFFFFFFu32.to_le_bytes()); // sequence
-    CompactSize::write(&mut buf, 1usize)?;
-    // output 0
+    let n_outputs = if plan.change_output.is_some() { 2 } else { 1 };
+    CompactSize::write(&mut buf, n_outputs)?;
+    // output 0 — recipient
     buf.extend_from_slice(&(plan.output_value_zat as i64).to_le_bytes());
     CompactSize::write(&mut buf, plan.output_script_pubkey.len())?;
     buf.extend_from_slice(&plan.output_script_pubkey);
+    // output 1 — change back to vault, when present
+    if let Some((change_script, change_value)) = &plan.change_output {
+        buf.extend_from_slice(&(*change_value as i64).to_le_bytes());
+        CompactSize::write(&mut buf, change_script.len())?;
+        buf.extend_from_slice(change_script);
+    }
 
     // sapling: 0 spends, 0 outputs (no value_balance / etc when empty)
     CompactSize::write(&mut buf, 0usize)?;
@@ -302,6 +321,7 @@ mod tests {
             input_value_zat: 100_000,
             output_script_pubkey: p2pkh_script_pubkey(&[0x77u8; 20]),
             output_value_zat: 100_000 - ZIP_317_DEMO_FEE_ZAT,
+            change_output: None,
             lock_time: 0,
             expiry_height: 1_000_000,
             consensus_branch_id: u32::from(BranchId::Nu5),

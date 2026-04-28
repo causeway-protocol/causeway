@@ -147,10 +147,23 @@ pub async fn run(
 
     // Build the unsigned v5 tx, compute ZIP-244 sighash.
     //
-    // Note: the demo intentionally drops the change. With single-UTXO
-    // selection there's no change output, so `output_value = amount`
-    // and `(input - amount - fee)` zat are paid to miners as a
-    // "donation". M1.2 stretch (multi-UTXO + change) addresses this.
+    // Add a change output back to the vault address whenever the
+    // selected UTXO is bigger than `amount + fee`. Without this, the
+    // entire surplus is paid to miners as fee — zcashd's default
+    // mempool rejects "absurdly-high-fee" transactions
+    // (`-maxtxfee=0.1 ZEC` floor on regtest), so a 100M-zat UTXO + a
+    // 50M-zat send would bounce. With change, the surplus accumulates
+    // back to the same vault for the next send.
+    let change_value = utxo
+        .value_zat
+        .checked_sub(amount_zat)
+        .and_then(|v| v.checked_sub(ZIP_317_DEMO_FEE_ZAT))
+        .ok_or_else(|| anyhow!("input < amount + fee — UTXO insufficient"))?;
+    let change_output = if change_value > 0 {
+        Some((p2pkh_script_pubkey(&vault_pkh), change_value))
+    } else {
+        None
+    };
     let plan = ZecSendPlan {
         prev_outpoint_txid: utxo.txid,
         prev_outpoint_index: utxo.vout_index,
@@ -158,6 +171,7 @@ pub async fn run(
         input_value_zat: utxo.value_zat,
         output_script_pubkey: p2pkh_script_pubkey(&dest_pkh),
         output_value_zat: amount_zat,
+        change_output,
         lock_time: 0,
         expiry_height: (tip_height as u32) + EXPIRY_HEIGHT_CUSHION,
         consensus_branch_id: branch_id,
@@ -219,7 +233,6 @@ pub async fn run(
         "pending tx saved:",
         &ui::dim(&pending_path.display().to_string()),
     );
-    let _ = vault_pkh; // unused after persistence; CLI ergonomics
 
     // Build the on-chain instruction.
     let path_pubkey_bytes: [u8; 32] = path_pubkey.to_bytes();
