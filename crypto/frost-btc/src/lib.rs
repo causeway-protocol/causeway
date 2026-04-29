@@ -11,7 +11,7 @@
 //!   library's native `KeyPackage::tweak` API so each operator's share is
 //!   transformed locally without ever materialising the full secret.
 //! * The **address derivation** — pure secp256k1 + bech32m encoding,
-//!   byte-identical with `causeway-derive-rs` and `@causeway/derive`.
+//!   byte-identical with `causeway-derive` and `@causeway-sh/derive`.
 //!
 //! All of this is independent of the Causeway Solana program — that's the
 //! deliberate split: the program is the source of truth for *which* sighash

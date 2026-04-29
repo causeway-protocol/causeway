@@ -1,7 +1,7 @@
 //! Cross-implementation tweak vectors.
 //!
 //! These are the canonical test vectors that off-chain SDKs
-//! (`causeway-derive-rs`, `@causeway/derive`) MUST reproduce byte-for-byte.
+//! (`causeway-derive`, `@causeway-sh/derive`) MUST reproduce byte-for-byte.
 //! Drift here means address derivation diverges across implementations
 //! and tenants lose funds.
 //!
