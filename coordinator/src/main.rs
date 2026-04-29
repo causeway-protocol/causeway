@@ -94,9 +94,14 @@ async fn main() -> Result<()> {
         eth_vault_pubkey,
         zec_vault_pubkey,
     );
-    tracing::info!(%addr, "coordinator control gRPC listening");
+    tracing::info!(%addr, "coordinator control gRPC listening (gRPC + gRPC-Web)");
+    // tonic_web::enable wraps the service so browser callers (gRPC-Web
+    // over fetch) can hit the same endpoint as native tonic clients —
+    // unblocks the @causeway-sh/sdk-ts coordinator client without
+    // requiring a separate proxy. Native gRPC traffic is unaffected.
     Server::builder()
-        .add_service(svc.into_server())
+        .accept_http1(true)
+        .add_service(tonic_web::enable(svc.into_server()))
         .serve(addr)
         .await
         .context("coordinator gRPC server")?;
