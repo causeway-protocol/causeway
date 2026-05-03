@@ -11,3 +11,6 @@
 //! Mirrors the architecture of `causeway-frost-btc` for BTC.
 
 #![forbid(unsafe_code)]
+
+pub mod ciphersuite;
+
