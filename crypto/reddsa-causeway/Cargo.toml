@@ -1,0 +1,26 @@
+[package]
+name = "causeway-reddsa"
+version = "0.1.0"
+edition = "2021"
+authors = ["Causeway contributors"]
+license = "Apache-2.0"
+repository = "https://github.com/causeway-protocol/causeway"
+description = "FROST-RedJubjub (Sapling) and FROST-RedPallas (Orchard) ciphersuites for Causeway shielded ZEC vaults"
+
+# Standalone crate, same reasoning as `causeway-frost-btc`. The reddsa
+# 0.5 series brings its own `frost-rerandomized` dep tree which
+# diverges from the secp256k1 one, so we keep the two FROST crates in
+# separate Cargo.lock universes.
+
+[dependencies]
+reddsa = { version = "=0.5.1", features = ["frost"] }
+frost-rerandomized = "=0.6"
+rand = "0.8"
+rand_core = "0.6"
+sha2 = "0.10"
+serde = { version = "1", features = ["derive"] }
+hex = "0.4"
+thiserror = "1"
+
+[dev-dependencies]
+rand_xorshift = "0.3"

@@ -6,6 +6,7 @@ members = [
 ]
 exclude = [
     "crypto/frost-btc",
+    "crypto/reddsa-causeway",
     "operator",
     "coordinator",
     "sdks/causeway-derive-rs",
