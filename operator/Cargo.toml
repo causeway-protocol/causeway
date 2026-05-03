@@ -37,6 +37,9 @@ anyhow = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 causeway-frost-btc = { path = "../crypto/frost-btc" }
+causeway-reddsa = { path = "../crypto/reddsa-causeway" }
+reddsa = { version = "=0.5.1", features = ["frost"] }
+frost-rerandomized = "=0.6"
 rand = "0.8"
 cait-sith = { version = "0.8", features = ["k256"] }
 k256 = { version = "0.13", features = ["arithmetic", "ecdsa"] }

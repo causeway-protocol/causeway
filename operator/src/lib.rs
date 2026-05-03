@@ -9,6 +9,7 @@ pub mod db;
 pub mod ecdsa;
 pub mod grpc;
 pub mod round;
+pub mod sapling;
 pub mod secret;
 pub mod share_db;
 pub mod state;
