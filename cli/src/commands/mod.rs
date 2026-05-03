@@ -3,6 +3,7 @@
 
 pub mod bootstrap_operators;
 pub mod bootstrap_operators_eth;
+pub mod bootstrap_operators_sapling;
 pub mod bootstrap_operators_zec;
 pub mod broadcast;
 pub mod broadcast_eth;

@@ -27,6 +27,8 @@ hex = "0.4"
 sha2 = "0.10"
 causeway-derive = { path = "../sdks/causeway-derive-rs" }
 causeway-frost-btc = { path = "../crypto/frost-btc" }
+causeway-reddsa = { path = "../crypto/reddsa-causeway" }
+reddsa = { version = "=0.5.1", features = ["frost"] }
 tonic = { version = "0.12", features = ["tls", "tls-native-roots"] }
 prost = "0.13"
 rand = "0.8"
