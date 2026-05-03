@@ -13,5 +13,6 @@
 #![forbid(unsafe_code)]
 
 pub mod ciphersuite;
+pub mod dkg;
 pub mod sapling;
 
