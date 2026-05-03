@@ -16,4 +16,5 @@ pub mod ciphersuite;
 pub mod dkg;
 pub mod sapling;
 pub mod share;
+pub mod tweak;
 
