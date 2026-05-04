@@ -15,7 +15,7 @@ message RunSigningRoundRequest {
   bytes derivation_path_hash = 4;      // 32 bytes
   uint32 attempt_index = 5;            // 0..=MAX_RETRIES
   uint32 participating_bitmask = 6;    // low 7 bits set per M1 5-of-7
-  string asset = 7;                    // "Btc" | "Eth" | "ZecT"
+  string asset = 7;                    // "Btc" | "Eth" | "ZecT" | "Sapling" | "Orchard"
   uint32 sighash_kind = 8;
   // Vault PDA (32 bytes). Required for the I4 attestation payload.
   bytes vault = 9;
