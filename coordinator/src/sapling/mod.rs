@@ -8,4 +8,5 @@
 //! v5 transaction.
 
 pub mod lwd_subscribe;
+pub mod note_scanner;
 pub mod vault;
