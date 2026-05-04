@@ -16,6 +16,11 @@ use pb::{BlockId, BlockRange, ChainSpec};
 
 pub struct LwdClient {
     pub inner: CompactTxStreamerClient<Channel>,
+    /// Address used at connect time; remembered so reconnects after a
+    /// disconnect resume from `last_seen_height + 1` against the same
+    /// endpoint. Spike H validated this resume pattern against live
+    /// regtest.
+    pub addr: String,
 }
 
 impl LwdClient {
@@ -23,7 +28,21 @@ impl LwdClient {
         let inner = CompactTxStreamerClient::connect(addr.to_string())
             .await
             .with_context(|| format!("connect lwd at {addr}"))?;
-        Ok(Self { inner })
+        Ok(Self { inner, addr: addr.to_string() })
+    }
+
+    /// Reconnect + resume from `last_seen_height + 1` so a mid-stream
+    /// disconnect doesn't trigger a full chain rescan.
+    pub async fn reconnect_and_resume(
+        &mut self,
+        last_seen_height: u64,
+        end_inclusive: u64,
+    ) -> Result<tonic::Streaming<pb::CompactBlock>> {
+        let new = CompactTxStreamerClient::connect(self.addr.clone())
+            .await
+            .with_context(|| format!("reconnect lwd at {}", self.addr))?;
+        self.inner = new;
+        self.block_range(last_seen_height + 1, end_inclusive).await
     }
 
     pub async fn current_tip(&mut self) -> Result<u64> {
