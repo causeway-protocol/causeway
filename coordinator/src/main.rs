@@ -87,6 +87,13 @@ async fn main() -> Result<()> {
         .unwrap_or_else(|_| "/var/causeway/zec-public-key.hex".into());
     let zec_vault_pubkey = load_optional_compressed_pubkey(&zec_pk_path, "ZEC");
 
+    // Bring up the postgres pool BEFORE we accept any gRPC traffic
+    // so a request that lands in the half-second between bind and
+    // migration completion can't see a half-applied schema.
+    let _db_pool = causeway_coordinator::db::maybe_connect()
+        .await
+        .context("coordinator postgres init")?;
+
     let svc = ControlService::new(
         operator_endpoints,
         Arc::new(public_key_package),

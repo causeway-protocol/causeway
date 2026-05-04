@@ -2,6 +2,7 @@
 
 pub mod conflict;
 pub mod control;
+pub mod db;
 pub mod dispatch;
 pub mod ecdsa_orchestrator;
 pub mod ecdsa_recovery;
