@@ -256,6 +256,8 @@ pub async fn run_signing_round(inputs: OrchestratorInputs<'_>) -> Result<Signing
         "Btc" => 0,
         "Eth" => 1,
         "ZecT" => 2,
+        "Sapling" => 3,
+        "Orchard" => 4,
         _ => 0,
     };
     let t_c = cw_tweak::compute_causeway_tweak(

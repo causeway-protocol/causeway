@@ -10,5 +10,6 @@
 pub mod anchor;
 pub mod lwd_subscribe;
 pub mod note_scanner;
+pub mod round;
 pub mod vault;
 pub mod witness_store;
