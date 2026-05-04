@@ -14,6 +14,7 @@ pub mod observer;
 pub mod operator_client;
 pub mod orchestrator;
 pub mod publish;
+pub mod sapling;
 pub mod retry;
 pub mod round_shuttle;
 pub mod select_subset;
