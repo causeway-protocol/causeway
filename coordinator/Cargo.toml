@@ -34,6 +34,7 @@ anyhow = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 rand = "0.8"
+sqlx = { version = "0.8", features = ["runtime-tokio", "postgres", "macros", "chrono", "uuid"] }
 causeway-frost-btc = { path = "../crypto/frost-btc" }
 cait-sith = { version = "0.8", features = ["k256"] }
 k256 = { version = "0.13", features = ["arithmetic", "ecdsa"] }
