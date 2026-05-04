@@ -38,6 +38,37 @@ pub async fn upsert_note(pool: &PgPool, n: &DecryptedNote) -> Result<()> {
     Ok(())
 }
 
+/// Mark a nullifier as seen on chain at the given height. If the
+/// nullifier matches a known note, also flip the note's
+/// `spent_at_height`.
+pub async fn mark_nullifier_seen(
+    pool: &PgPool,
+    nullifier: &[u8; 32],
+    seen_at_height: i64,
+) -> Result<()> {
+    let mut tx = pool.begin().await.context("begin nullifier tx")?;
+    sqlx::query(
+        "INSERT INTO sapling_seen_nullifier (nullifier, seen_at_height) \
+         VALUES ($1, $2) ON CONFLICT (nullifier) DO NOTHING",
+    )
+    .bind(&nullifier[..])
+    .bind(seen_at_height)
+    .execute(&mut *tx)
+    .await
+    .context("insert sapling_seen_nullifier")?;
+    sqlx::query(
+        "UPDATE sapling_note SET spent_at_height = $2 \
+         WHERE nullifier = $1 AND spent_at_height IS NULL",
+    )
+    .bind(&nullifier[..])
+    .bind(seen_at_height)
+    .execute(&mut *tx)
+    .await
+    .context("flip sapling_note spent_at_height")?;
+    tx.commit().await.context("commit nullifier tx")?;
+    Ok(())
+}
+
 /// Returns sum of unspent note values for a vault.
 pub async fn unspent_balance(pool: &PgPool, vault_pda: &[u8; 32]) -> Result<i64> {
     let row: Option<(Option<i64>,)> = sqlx::query_as(
