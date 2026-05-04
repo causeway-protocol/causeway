@@ -22,5 +22,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .build_server(true)
         .build_client(true)
         .compile_protos(&[control_proto], &[control_proto_dir])?;
+
+    // lightwalletd client only — coordinator subscribes to compact
+    // blocks via `GetBlockRange` and submits via `SendTransaction`.
+    let lwd_dir = "../cli/proto/lwd";
+    let lwd_service = "../cli/proto/lwd/service.proto";
+    let lwd_compact = "../cli/proto/lwd/compact_formats.proto";
+    println!("cargo:rerun-if-changed={lwd_service}");
+    println!("cargo:rerun-if-changed={lwd_compact}");
+    tonic_build::configure()
+        .build_server(false)
+        .build_client(true)
+        .compile_protos(&[lwd_service, lwd_compact], &[lwd_dir])?;
     Ok(())
 }
