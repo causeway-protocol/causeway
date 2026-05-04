@@ -7,6 +7,7 @@
 //! against operators, and finalises the bundle into a broadcastable
 //! v5 transaction.
 
+pub mod anchor;
 pub mod lwd_subscribe;
 pub mod note_scanner;
 pub mod vault;
