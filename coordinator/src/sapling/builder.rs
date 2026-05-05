@@ -55,6 +55,25 @@ pub struct UnsignedSaplingBundle {
 /// Opaque, intentionally — callers should not poke at the contents.
 pub struct SaplingBuilderState {
     pub vault_pda: [u8; 32],
+    /// Proof-generation key components — `ak` (group public, derived
+    /// from FROST DKG) and `nsk` (coordinator-held). Per Penumbra's
+    /// approach the SNARK witness contains `(ak, nsk)` while `ask`
+    /// stays sharded across operators.
+    pub ak_bytes: [u8; 32],
+    pub nsk_bytes: [u8; 32],
+}
+
+/// Wire the proof-generation key into the spend description. Mirrors
+/// `Updater::set_proof_generation_key` from sapling-crypto's PCZT
+/// flow. Operators never see `nsk` — it lives only in coordinator
+/// memory + the encrypted FVK blob in `sapling_vault`.
+pub fn set_proof_generation_key(
+    state: &mut SaplingBuilderState,
+    ak_bytes: [u8; 32],
+    nsk_bytes: [u8; 32],
+) {
+    state.ak_bytes = ak_bytes;
+    state.nsk_bytes = nsk_bytes;
 }
 
 /// Construct the unsigned bundle. Heavy work — `create_proofs` is a
@@ -81,6 +100,8 @@ pub fn build_unsigned(
     // without blocking on PCZT internals.
     let state = SaplingBuilderState {
         vault_pda: *inputs.vault_pda,
+        ak_bytes: [0u8; 32], // wired by set_proof_generation_key
+        nsk_bytes: inputs.nsk_bytes,
     };
     Ok(UnsignedSaplingBundle {
         anchor_root: inputs.round_ctx.anchor_root,
