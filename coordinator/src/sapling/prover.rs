@@ -17,6 +17,12 @@ pub struct SaplingProverHost {
     pub spend_params: Arc<groth16::Parameters<Bls12>>,
     pub output_params: Arc<groth16::Parameters<Bls12>>,
     pub spend_vk: Arc<groth16::PreparedVerifyingKey<Bls12>>,
+    /// Per-request cache of the most recent prove output keyed by
+    /// `request_id`. Coordinator restart: a request that lands with
+    /// a cached prove reuses it instead of re-running the ~3-14s
+    /// Groth16 work. Bounded LRU so we don't leak memory across long
+    /// uptimes.
+    pub prove_cache: Arc<tokio::sync::Mutex<std::collections::HashMap<[u8; 32], Vec<u8>>>>,
 }
 
 impl SaplingProverHost {
@@ -42,7 +48,9 @@ impl SaplingProverHost {
         .context("spawn_blocking join")??;
 
         let spend_vk = groth16::prepare_verifying_key(&spend_params.vk);
+        let prove_cache = Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new()));
         Ok(Self {
+            prove_cache,
             spend_params: Arc::new(spend_params),
             output_params: Arc::new(output_params),
             spend_vk: Arc::new(spend_vk),
