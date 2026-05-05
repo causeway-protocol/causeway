@@ -14,5 +14,6 @@ pub mod note_scanner;
 pub mod prover;
 pub mod round;
 pub mod round_inputs;
+pub mod sighash;
 pub mod vault;
 pub mod witness_store;
