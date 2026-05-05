@@ -15,6 +15,7 @@ WORKDIR /build
 COPY rust-toolchain.toml ./
 COPY coordinator/ coordinator/
 COPY crypto/frost-btc/ crypto/frost-btc/
+COPY crypto/reddsa-causeway/ crypto/reddsa-causeway/
 
 WORKDIR /build/coordinator
 RUN cargo build --release --bin causeway-coordinator
@@ -32,6 +33,14 @@ USER causeway
 WORKDIR /var/causeway
 
 COPY --from=build /build/coordinator/target/release/causeway-coordinator /usr/local/bin/causeway-coordinator
+
+# Sapling MPC ceremony parameters. Required for Groth16 spend + output
+# proofs. Bundled into the runtime image so coordinator boot doesn't
+# need to fetch them. Volume mount overrides if the operator wants to
+# pin specific param hashes.
+COPY docker/sapling-params/ /var/causeway/sapling-params/
+ENV CAUSEWAY_SAPLING_SPEND_PARAMS=/var/causeway/sapling-params/sapling-spend.params
+ENV CAUSEWAY_SAPLING_OUTPUT_PARAMS=/var/causeway/sapling-params/sapling-output.params
 
 # Coordinator exposes a single control-plane gRPC port (50090 by
 # default; 50091 for the second instance) where the CLI submits
