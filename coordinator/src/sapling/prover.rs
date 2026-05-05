@@ -13,6 +13,19 @@ use anyhow::{Context, Result};
 use bellman::groth16;
 use bls12_381::Bls12;
 
+/// Bounded blocking-task pool for Sapling Groth16 proving. The
+/// semaphore caps in-flight proves so a burst can't starve the
+/// gRPC executor.
+pub struct ProverPool {
+    pub semaphore: Arc<tokio::sync::Semaphore>,
+}
+
+impl ProverPool {
+    pub fn new(max_concurrent: usize) -> Self {
+        Self { semaphore: Arc::new(tokio::sync::Semaphore::new(max_concurrent)) }
+    }
+}
+
 pub struct SaplingProverHost {
     pub spend_params: Arc<groth16::Parameters<Bls12>>,
     pub output_params: Arc<groth16::Parameters<Bls12>>,
