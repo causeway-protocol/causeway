@@ -120,6 +120,13 @@ pub fn build_unsigned(
             inputs.round_ctx.note_value_zat
         ));
     }
+    if inputs.round_ctx.witness.anchor_root != inputs.round_ctx.anchor_root {
+        return Err(anyhow!(
+            "anchor mismatch — witness was advanced against a different commitment-tree \
+             root than the latest finalized one (likely re-org). Refuse to build a spend \
+             consensus would reject."
+        ));
+    }
     // Wiring `sapling_crypto::builder::Builder` + PCZT requires the
     // exact API surface validated by the shielded spike at
     // `causeway-research/shielded-zec-spike/redjubjub-frost/src/lib.rs`.
