@@ -9,6 +9,7 @@
 
 pub mod anchor;
 pub mod builder;
+pub mod finalize;
 pub mod lwd_subscribe;
 pub mod note_scanner;
 pub mod prover;
