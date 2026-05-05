@@ -8,6 +8,7 @@
 //! v5 transaction.
 
 pub mod anchor;
+pub mod builder;
 pub mod lwd_subscribe;
 pub mod note_scanner;
 pub mod prover;
