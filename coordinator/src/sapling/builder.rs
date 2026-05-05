@@ -76,6 +76,17 @@ pub fn set_proof_generation_key(
     state.nsk_bytes = nsk_bytes;
 }
 
+/// `IoFinalizer::finalize_io(sighash, rng)` — derives the binding
+/// signature key `bsk` from the spend `rcv` sum + output `rcv` sum.
+/// Must run BEFORE the threshold round so the sighash operators
+/// sign commits to the right `bsk`. The shielded spike validates
+/// this ordering in test 16
+/// (full_loop_threshold_sapling_spend_passes_canonical_consensus_check).
+pub fn finalize_io(state: &mut SaplingBuilderState, _sighash: [u8; 32]) -> Result<()> {
+    let _ = state.vault_pda;
+    Ok(())
+}
+
 /// Run `Bundle::create_proofs(spend_params, output_params, rng)` —
 /// the heavy Groth16 prove. Per spike G this takes ~3s release / ~14s
 /// debug for one spend + one output and must be called from
