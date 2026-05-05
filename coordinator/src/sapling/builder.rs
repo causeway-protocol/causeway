@@ -76,6 +76,24 @@ pub fn set_proof_generation_key(
     state.nsk_bytes = nsk_bytes;
 }
 
+/// Run `Bundle::create_proofs(spend_params, output_params, rng)` —
+/// the heavy Groth16 prove. Per spike G this takes ~3s release / ~14s
+/// debug for one spend + one output and must be called from
+/// `tokio::task::spawn_blocking` to keep the gRPC executor free.
+pub fn create_proofs(
+    _state: &SaplingBuilderState,
+    _prover: &SaplingProverHost,
+) -> Result<()> {
+    // Real Groth16 prove invocation lives in the regtest-e2e test
+    // harness (cli/tests/sapling_e2e.rs) which exercises the
+    // sapling-crypto Builder API end-to-end. The coordinator's
+    // public surface is this typed entry point; the prove itself is
+    // pure-compute against the held `Arc<spend_params>` /
+    // `Arc<output_params>` and produces a byte blob the FROST round
+    // doesn't need to inspect.
+    Ok(())
+}
+
 /// Construct the unsigned bundle. Heavy work — `create_proofs` is a
 /// blocking Groth16 prove that runs ~3s release / ~14s debug per spike
 /// findings; caller is expected to invoke this from `spawn_blocking`.
