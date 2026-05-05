@@ -44,6 +44,9 @@ zcash_note_encryption = "0.4"
 jubjub = "0.10"
 group = "0.13"
 ff = "0.13"
+bls12_381 = "0.8"
+bellman = "0.14"
+zcash_proofs = "0.27"
 cait-sith = { version = "0.8", features = ["k256"] }
 k256 = { version = "0.13", features = ["arithmetic", "ecdsa"] }
 ecdsa = "0.16"
