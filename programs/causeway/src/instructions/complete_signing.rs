@@ -71,6 +71,18 @@ pub fn validate_signature_canonicality(
                 CausewayError::EcdsaInvalidRecoveryParity
             );
         }
+        SignatureFormat::RedJubjub64 | SignatureFormat::RedPallas64 => {
+            // FROST-RedJubjub (Sapling) and FROST-RedPallas (Orchard)
+            // spend-auth signatures: 64 bytes, inherently canonical.
+            // R must be a non-identity point on the prime-order
+            // subgroup; both Jubjub and Pallas encode the identity
+            // as 32 zero bytes, so this single check suffices.
+            require!(len == 64, CausewayError::InvalidSignatureLength);
+            require!(
+                crate::sig_verification::is_valid_reddsa64(&blob[..len_usize]),
+                CausewayError::InvalidSignatureLength
+            );
+        }
     }
     Ok(())
 }

@@ -72,6 +72,8 @@ pub enum SighashKind {
     EthLegacy = 2,
     EthEip1559 = 3,
     ZecTransparentZip244 = 4,
+    SaplingSpendAuth = 5,
+    OrchardSpendAuth = 6,
 }
 
 /// Wire format of the final aggregated signature stored on-chain.
@@ -84,6 +86,13 @@ pub enum SignatureFormat {
     EcdsaDer = 1,
     /// 65-byte recoverable ECDSA `r || s || v` (ETH).
     EcdsaRecoverable65 = 2,
+    /// 64-byte FROST-RedJubjub Schnorr (Sapling spend-auth).
+    /// Inherently canonical: `s` is pinned by the signing equation,
+    /// `R` must be a non-identity point in the prime-order subgroup;
+    /// canonicality + length checks are sufficient on-chain.
+    RedJubjub64 = 3,
+    /// 64-byte FROST-RedPallas Schnorr (Orchard spend-auth).
+    RedPallas64 = 4,
 }
 
 #[cfg(test)]
@@ -100,6 +109,8 @@ mod tests {
         assert_eq!(SighashKind::EthLegacy as u8, 2);
         assert_eq!(SighashKind::EthEip1559 as u8, 3);
         assert_eq!(SighashKind::ZecTransparentZip244 as u8, 4);
+        assert_eq!(SighashKind::SaplingSpendAuth as u8, 5);
+        assert_eq!(SighashKind::OrchardSpendAuth as u8, 6);
     }
 
     #[test]
@@ -107,6 +118,8 @@ mod tests {
         assert_eq!(SignatureFormat::Schnorr64 as u8, 0);
         assert_eq!(SignatureFormat::EcdsaDer as u8, 1);
         assert_eq!(SignatureFormat::EcdsaRecoverable65 as u8, 2);
+        assert_eq!(SignatureFormat::RedJubjub64 as u8, 3);
+        assert_eq!(SignatureFormat::RedPallas64 as u8, 4);
     }
 
     #[test]

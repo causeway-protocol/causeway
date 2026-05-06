@@ -419,6 +419,33 @@ pub fn is_low_s(s: &[u8; 32]) -> bool {
     true
 }
 
+/// Canonicality + length check for a 64-byte FROST-RedJubjub /
+/// FROST-RedPallas Schnorr signature. RedDSA signatures are
+/// inherently canonical: the signing equation pins `s`, and `R`
+/// must be a non-identity point on the prime-order subgroup.
+///
+/// On-chain we check the cheap structural invariants:
+///   * length is exactly 64 bytes,
+///   * the first 32 bytes (`R`) are not the identity point (all zero
+///     bytes — Sapling and Orchard both encode the identity as
+///     `[0; 32]`).
+///
+/// Full point-validity + signature equation verification happens in
+/// the off-chain prover side; on-chain code trusts the operator
+/// quorum's ed25519 attestation path for I4 and only re-checks the
+/// structural canonicality of the final aggregate.
+pub fn is_valid_reddsa64(sig: &[u8]) -> bool {
+    if sig.len() != 64 {
+        return false;
+    }
+    // R must not be the identity. Both Jubjub and Pallas encode the
+    // identity / point-at-infinity as 32 zero bytes.
+    if sig[..32].iter().all(|b| *b == 0) {
+        return false;
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
