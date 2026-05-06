@@ -3,6 +3,7 @@
 
 pub mod bootstrap_operators;
 pub mod bootstrap_operators_eth;
+pub mod bootstrap_operators_orchard;
 pub mod bootstrap_operators_sapling;
 pub mod bootstrap_operators_zec;
 pub mod complete_and_broadcast_orchard;
