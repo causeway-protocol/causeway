@@ -149,6 +149,18 @@ pub fn zec_address_link(t_address: &str, network: &str) -> String {
     }
 }
 
+/// Format a Sapling shielded explorer URL. Sapling spends share the
+/// same v5 txid as transparent ones; explorers index them under
+/// `/tx/<txid>` regardless of the shielded vs transparent split.
+pub fn sapling_tx_link(tx_hash_hex: &str, network: &str) -> String {
+    zec_tx_link(tx_hash_hex, network)
+}
+
+/// Format an Orchard shielded explorer URL. Same as Sapling.
+pub fn orchard_tx_link(tx_hash_hex: &str, network: &str) -> String {
+    zec_tx_link(tx_hash_hex, network)
+}
+
 /// Format an ETH address explorer URL.
 pub fn eth_address_link(address_eip55: &str, eth_rpc_url: &str) -> String {
     if eth_rpc_url.contains("sepolia") {

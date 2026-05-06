@@ -198,6 +198,8 @@ services:
       CAUSEWAY_OPERATOR_ETH_IDENTITY_PATH: /var/causeway/eth-identities/operator-0.key
       CAUSEWAY_OPERATOR_ZEC_SHARE_PATH: /var/causeway/zec-shares/operator-0.json
       CAUSEWAY_OPERATOR_ZEC_IDENTITY_PATH: /var/causeway/zec-identities/operator-0.key
+      CAUSEWAY_OPERATOR_SAPLING_SHARE_PATH: /var/causeway/sapling-shares/operator-0.json
+      CAUSEWAY_OPERATOR_ORCHARD_SHARE_PATH: /var/causeway/orchard-shares/operator-0.json
       CAUSEWAY_SOLANA_RPC_URL: http://solana-validator:8899
       RUST_LOG: info,causeway_operator=debug
     volumes:
@@ -207,6 +209,8 @@ services:
       - ./bootstrap/eth-identities:/var/causeway/eth-identities:ro
       - ./bootstrap/zec-shares:/var/causeway/zec-shares:ro
       - ./bootstrap/zec-identities:/var/causeway/zec-identities:ro
+      - ./bootstrap/sapling-shares:/var/causeway/sapling-shares:ro
+      - ./bootstrap/orchard-shares:/var/causeway/orchard-shares:ro
     ports:
       - "50051:50051"
 
@@ -223,6 +227,8 @@ services:
       CAUSEWAY_OPERATOR_ETH_IDENTITY_PATH: /var/causeway/eth-identities/operator-1.key
       CAUSEWAY_OPERATOR_ZEC_SHARE_PATH: /var/causeway/zec-shares/operator-1.json
       CAUSEWAY_OPERATOR_ZEC_IDENTITY_PATH: /var/causeway/zec-identities/operator-1.key
+      CAUSEWAY_OPERATOR_SAPLING_SHARE_PATH: /var/causeway/sapling-shares/operator-1.json
+      CAUSEWAY_OPERATOR_ORCHARD_SHARE_PATH: /var/causeway/orchard-shares/operator-1.json
       CAUSEWAY_SOLANA_RPC_URL: http://solana-validator:8899
       RUST_LOG: info,causeway_operator=debug
     volumes:
@@ -232,6 +238,8 @@ services:
       - ./bootstrap/eth-identities:/var/causeway/eth-identities:ro
       - ./bootstrap/zec-shares:/var/causeway/zec-shares:ro
       - ./bootstrap/zec-identities:/var/causeway/zec-identities:ro
+      - ./bootstrap/sapling-shares:/var/causeway/sapling-shares:ro
+      - ./bootstrap/orchard-shares:/var/causeway/orchard-shares:ro
     ports: ["50052:50052"]
 
   operator-2:
@@ -247,6 +255,8 @@ services:
       CAUSEWAY_OPERATOR_ETH_IDENTITY_PATH: /var/causeway/eth-identities/operator-2.key
       CAUSEWAY_OPERATOR_ZEC_SHARE_PATH: /var/causeway/zec-shares/operator-2.json
       CAUSEWAY_OPERATOR_ZEC_IDENTITY_PATH: /var/causeway/zec-identities/operator-2.key
+      CAUSEWAY_OPERATOR_SAPLING_SHARE_PATH: /var/causeway/sapling-shares/operator-2.json
+      CAUSEWAY_OPERATOR_ORCHARD_SHARE_PATH: /var/causeway/orchard-shares/operator-2.json
       CAUSEWAY_SOLANA_RPC_URL: http://solana-validator:8899
       RUST_LOG: info,causeway_operator=debug
     volumes:
@@ -256,6 +266,8 @@ services:
       - ./bootstrap/eth-identities:/var/causeway/eth-identities:ro
       - ./bootstrap/zec-shares:/var/causeway/zec-shares:ro
       - ./bootstrap/zec-identities:/var/causeway/zec-identities:ro
+      - ./bootstrap/sapling-shares:/var/causeway/sapling-shares:ro
+      - ./bootstrap/orchard-shares:/var/causeway/orchard-shares:ro
     ports: ["50053:50053"]
 
   operator-3:
@@ -271,6 +283,8 @@ services:
       CAUSEWAY_OPERATOR_ETH_IDENTITY_PATH: /var/causeway/eth-identities/operator-3.key
       CAUSEWAY_OPERATOR_ZEC_SHARE_PATH: /var/causeway/zec-shares/operator-3.json
       CAUSEWAY_OPERATOR_ZEC_IDENTITY_PATH: /var/causeway/zec-identities/operator-3.key
+      CAUSEWAY_OPERATOR_SAPLING_SHARE_PATH: /var/causeway/sapling-shares/operator-3.json
+      CAUSEWAY_OPERATOR_ORCHARD_SHARE_PATH: /var/causeway/orchard-shares/operator-3.json
       CAUSEWAY_SOLANA_RPC_URL: http://solana-validator:8899
       RUST_LOG: info,causeway_operator=debug
     volumes:
@@ -280,6 +294,8 @@ services:
       - ./bootstrap/eth-identities:/var/causeway/eth-identities:ro
       - ./bootstrap/zec-shares:/var/causeway/zec-shares:ro
       - ./bootstrap/zec-identities:/var/causeway/zec-identities:ro
+      - ./bootstrap/sapling-shares:/var/causeway/sapling-shares:ro
+      - ./bootstrap/orchard-shares:/var/causeway/orchard-shares:ro
     ports: ["50054:50054"]
 
   operator-4:
@@ -295,6 +311,8 @@ services:
       CAUSEWAY_OPERATOR_ETH_IDENTITY_PATH: /var/causeway/eth-identities/operator-4.key
       CAUSEWAY_OPERATOR_ZEC_SHARE_PATH: /var/causeway/zec-shares/operator-4.json
       CAUSEWAY_OPERATOR_ZEC_IDENTITY_PATH: /var/causeway/zec-identities/operator-4.key
+      CAUSEWAY_OPERATOR_SAPLING_SHARE_PATH: /var/causeway/sapling-shares/operator-4.json
+      CAUSEWAY_OPERATOR_ORCHARD_SHARE_PATH: /var/causeway/orchard-shares/operator-4.json
       CAUSEWAY_SOLANA_RPC_URL: http://solana-validator:8899
       RUST_LOG: info,causeway_operator=debug
     volumes:
@@ -304,6 +322,8 @@ services:
       - ./bootstrap/eth-identities:/var/causeway/eth-identities:ro
       - ./bootstrap/zec-shares:/var/causeway/zec-shares:ro
       - ./bootstrap/zec-identities:/var/causeway/zec-identities:ro
+      - ./bootstrap/sapling-shares:/var/causeway/sapling-shares:ro
+      - ./bootstrap/orchard-shares:/var/causeway/orchard-shares:ro
     ports: ["50055:50055"]
 
   operator-5:
@@ -319,6 +339,8 @@ services:
       CAUSEWAY_OPERATOR_ETH_IDENTITY_PATH: /var/causeway/eth-identities/operator-5.key
       CAUSEWAY_OPERATOR_ZEC_SHARE_PATH: /var/causeway/zec-shares/operator-5.json
       CAUSEWAY_OPERATOR_ZEC_IDENTITY_PATH: /var/causeway/zec-identities/operator-5.key
+      CAUSEWAY_OPERATOR_SAPLING_SHARE_PATH: /var/causeway/sapling-shares/operator-5.json
+      CAUSEWAY_OPERATOR_ORCHARD_SHARE_PATH: /var/causeway/orchard-shares/operator-5.json
       CAUSEWAY_SOLANA_RPC_URL: http://solana-validator:8899
       RUST_LOG: info,causeway_operator=debug
     volumes:
@@ -328,6 +350,8 @@ services:
       - ./bootstrap/eth-identities:/var/causeway/eth-identities:ro
       - ./bootstrap/zec-shares:/var/causeway/zec-shares:ro
       - ./bootstrap/zec-identities:/var/causeway/zec-identities:ro
+      - ./bootstrap/sapling-shares:/var/causeway/sapling-shares:ro
+      - ./bootstrap/orchard-shares:/var/causeway/orchard-shares:ro
     ports: ["50056:50056"]
 
   operator-6:
@@ -343,6 +367,8 @@ services:
       CAUSEWAY_OPERATOR_ETH_IDENTITY_PATH: /var/causeway/eth-identities/operator-6.key
       CAUSEWAY_OPERATOR_ZEC_SHARE_PATH: /var/causeway/zec-shares/operator-6.json
       CAUSEWAY_OPERATOR_ZEC_IDENTITY_PATH: /var/causeway/zec-identities/operator-6.key
+      CAUSEWAY_OPERATOR_SAPLING_SHARE_PATH: /var/causeway/sapling-shares/operator-6.json
+      CAUSEWAY_OPERATOR_ORCHARD_SHARE_PATH: /var/causeway/orchard-shares/operator-6.json
       CAUSEWAY_SOLANA_RPC_URL: http://solana-validator:8899
       RUST_LOG: info,causeway_operator=debug
     volumes:
@@ -352,6 +378,8 @@ services:
       - ./bootstrap/eth-identities:/var/causeway/eth-identities:ro
       - ./bootstrap/zec-shares:/var/causeway/zec-shares:ro
       - ./bootstrap/zec-identities:/var/causeway/zec-identities:ro
+      - ./bootstrap/sapling-shares:/var/causeway/sapling-shares:ro
+      - ./bootstrap/orchard-shares:/var/causeway/orchard-shares:ro
     ports: ["50057:50057"]
 
   # -----------------------------------------------------------------
