@@ -12,6 +12,8 @@ pub enum AssetId {
     Btc = 0,
     Eth = 1,
     ZecT = 2,
+    Sapling = 3,
+    Orchard = 4,
 }
 
 impl AssetId {
@@ -127,5 +129,7 @@ mod tests {
         assert_eq!(AssetId::Btc as u8, 0);
         assert_eq!(AssetId::Eth as u8, 1);
         assert_eq!(AssetId::ZecT as u8, 2);
+        assert_eq!(AssetId::Sapling as u8, 3);
+        assert_eq!(AssetId::Orchard as u8, 4);
     }
 }
