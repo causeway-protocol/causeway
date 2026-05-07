@@ -8,6 +8,7 @@ pub mod bootstrap;
 pub mod db;
 pub mod ecdsa;
 pub mod grpc;
+pub mod orchard;
 pub mod round;
 pub mod sapling;
 pub mod secret;
