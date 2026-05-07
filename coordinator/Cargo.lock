@@ -569,6 +569,7 @@ dependencies = [
  "hex",
  "jubjub",
  "k256",
+ "orchard",
  "prost",
  "rand",
  "rand_core",

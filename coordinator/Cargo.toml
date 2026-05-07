@@ -38,6 +38,7 @@ sqlx = { version = "0.8", features = ["runtime-tokio", "postgres", "macros", "ch
 causeway-frost-btc = { path = "../crypto/frost-btc" }
 causeway-reddsa = { path = "../crypto/reddsa-causeway" }
 sapling-crypto = "0.7"
+orchard = "0.13"
 zcash_primitives = "0.27"
 zcash_protocol = "0.8"
 zcash_note_encryption = "0.4"

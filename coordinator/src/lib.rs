@@ -12,6 +12,7 @@ pub mod ed25519_ix;
 pub mod heartbeat;
 pub mod observer;
 pub mod operator_client;
+pub mod orchard;
 pub mod orchestrator;
 pub mod publish;
 pub mod sapling;
