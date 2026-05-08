@@ -569,6 +569,7 @@ dependencies = [
  "frost-rerandomized 0.6.0",
  "group",
  "hex",
+ "incrementalmerkletree",
  "jubjub",
  "k256",
  "orchard",
@@ -576,6 +577,7 @@ dependencies = [
  "rand",
  "rand_core",
  "reddsa",
+ "redjubjub",
  "sapling-crypto",
  "serde",
  "serde_json",
@@ -594,6 +596,7 @@ dependencies = [
  "zcash_primitives",
  "zcash_proofs",
  "zcash_protocol",
+ "zcash_transparent",
 ]
 
 [[package]]
@@ -2807,6 +2810,7 @@ checksum = "89b0ac1bc6bb3696d2c6f52cff8fba57238b81da8c0214ee6cd146eb8fde364e"
 dependencies = [
  "rand_core",
  "reddsa",
+ "serde",
  "thiserror 1.0.69",
  "zeroize",
 ]

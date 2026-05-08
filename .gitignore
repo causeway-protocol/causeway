@@ -43,6 +43,11 @@ dkg-output/
 cli/dkg-output/
 bootstrap/
 
+# Sapling MPC ceremony parameters — 50MB binaries fetched at build
+# time from the Zcash trusted-setup ceremony (see
+# docker/sapling-params/README.md).
+docker/sapling-params/*.params
+
 # Planning, design notes, scratch — never tracked
 docs/
 

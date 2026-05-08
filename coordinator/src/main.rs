@@ -94,12 +94,76 @@ async fn main() -> Result<()> {
         .await
         .context("coordinator postgres init")?;
 
+    // Sapling runtime: vault FVK + Groth16 prover + scanner. Optional
+    // — boots BTC/ETH/ZEC-T even when the sapling bootstrap files
+    // aren't present.
+    let sapling_runtime = match (
+        std::env::var("CAUSEWAY_SAPLING_VAULT_FVK_PATH").ok(),
+        std::env::var("CAUSEWAY_SAPLING_PUBLIC_KEY_PATH").ok(),
+        std::env::var("CAUSEWAY_SAPLING_SPEND_PARAMS").ok(),
+        std::env::var("CAUSEWAY_SAPLING_OUTPUT_PARAMS").ok(),
+    ) {
+        (Some(fvk), Some(pkp), Some(spend), Some(output))
+            if std::path::Path::new(&fvk).exists()
+                && std::fs::metadata(&fvk).map(|m| m.len() > 2).unwrap_or(false)
+                && std::path::Path::new(&pkp).exists()
+                && std::fs::metadata(&pkp).map(|m| m.len() > 2).unwrap_or(false)
+                && std::path::Path::new(&spend).exists()
+                && std::path::Path::new(&output).exists() =>
+        {
+            // Convert pkp.hex path into the json sibling. We mount
+            // both; convention: <dir>/sapling-public-key-package.json.
+            let pkp_json = std::path::Path::new(&pkp).with_extension("json");
+            tracing::info!(
+                fvk = %fvk,
+                pkp = %pkp_json.display(),
+                spend_params = %spend,
+                output_params = %output,
+                "loading sapling runtime"
+            );
+            match causeway_coordinator::sapling::state::SaplingRuntimeState::load_from_disk(
+                std::path::Path::new(&fvk),
+                &pkp_json,
+                std::path::Path::new(&spend),
+                std::path::Path::new(&output),
+            )
+            .await
+            {
+                Ok(state) => {
+                    let lwd_url = std::env::var("CAUSEWAY_LIGHTWALLETD_URL").unwrap_or_else(|_| "http://lightwalletd:9067".into());
+                    let scanner_handle = state.scanner.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = causeway_coordinator::sapling::note_scanner::run_scanner_loop(
+                            scanner_handle,
+                            lwd_url,
+                        )
+                        .await
+                        {
+                            tracing::error!(error = %e, "sapling scanner loop exited");
+                        }
+                    });
+                    tracing::info!("sapling runtime + scanner started");
+                    Some(Arc::new(state))
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "could not load sapling runtime; sapling RPC disabled");
+                    None
+                }
+            }
+        }
+        _ => {
+            tracing::info!("sapling env vars incomplete or files missing; sapling RPC disabled");
+            None
+        }
+    };
+
     let svc = ControlService::new(
         operator_endpoints,
         Arc::new(public_key_package),
         tenant_program_id,
         eth_vault_pubkey,
         zec_vault_pubkey,
+        sapling_runtime,
     );
     tracing::info!(%addr, "coordinator control gRPC listening (gRPC + gRPC-Web)");
     // tonic_web::enable wraps the service so browser callers (gRPC-Web

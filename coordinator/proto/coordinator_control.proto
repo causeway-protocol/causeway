@@ -93,7 +93,57 @@ message RunEcdsaSigningRoundResponse {
   string error_message = 8;
 }
 
+// Sapling shielded spend. Unlike the Schnorr/ECDSA RPCs above which
+// sign a caller-provided sighash, the coordinator owns the full
+// transaction-construction pipeline for shielded spends: it builds
+// the v5 PCZT, runs Groth16, computes the ZIP-244 sighash, drives
+// the FROST-RedJubjub round, and returns the broadcastable raw
+// transaction. This is necessary because the spend-auth signature is
+// over a sighash that depends on the proof-bound rk, which the
+// caller doesn't have.
+message BuildAndSignSaplingSpendRequest {
+  // 32-byte SigningRequest PDA on Solana. Used as round_id and
+  // ties the off-chain spend to the on-chain authorization.
+  bytes signing_request_pda = 1;
+  // 32-byte vault PDA. Routes to the per-vault FVK + nsk on the
+  // coordinator side.
+  bytes vault = 2;
+  // Recipient Sapling payment address (43 raw bytes — the bech32
+  // payload, not the bech32 string).
+  bytes recipient_payment_address_raw = 3;
+  // Note value to spend, in zatoshis. The note itself is identified
+  // by `note_position` + `note_rcm`; the coordinator maintains the
+  // witness/store and reconstructs the note + merkle path.
+  uint64 amount_zat = 4;
+  uint64 fee_zat = 5;
+  // Note identification — coordinator looks the note up in its
+  // witness store. Position is the leaf index in the Sapling
+  // commitment tree at the anchor height.
+  uint64 note_position = 6;
+  bytes note_rcm = 7;             // 32 bytes
+  // Anchor height the merkle path is rooted at. Must be ≥
+  // (current_height - 100) to satisfy zcashd's anchor depth.
+  uint32 anchor_height = 8;
+  uint32 attempt_index = 9;
+  uint32 participating_bitmask = 10;  // low 7 bits set per M1 5-of-7
+}
+
+message BuildAndSignSaplingSpendResponse {
+  bool success = 1;
+  // Raw v5 transaction bytes, ready for `sendrawtransaction`.
+  bytes raw_tx = 2;
+  // 32-byte ZIP-244 shielded sighash. CLI logs / on-chain attestation
+  // path can use this to cross-check.
+  bytes sighash = 3;
+  // 32-byte transaction id (computed from raw_tx by the caller, but
+  // returned here for convenience so the CLI can print it before
+  // broadcasting).
+  bytes txid = 4;
+  string error_message = 5;
+}
+
 service CoordinatorControl {
   rpc RunSigningRound(RunSigningRoundRequest) returns (RunSigningRoundResponse);
   rpc RunEcdsaSigningRound(RunEcdsaSigningRoundRequest) returns (RunEcdsaSigningRoundResponse);
+  rpc BuildAndSignSaplingSpend(BuildAndSignSaplingSpendRequest) returns (BuildAndSignSaplingSpendResponse);
 }

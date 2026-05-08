@@ -24,6 +24,11 @@ pub struct SaplingRoundInputs<'a> {
     pub operator_endpoints: &'a [String; 7],
     pub participating_bitmask: u8,
     pub pubkey_package: &'a sapling::PublicKeyPackage,
+    /// 32-byte little-endian jubjub scalar α — the spend-auth
+    /// randomizer chosen by the PCZT Builder. The FROST round MUST
+    /// use this value (not a fresh one) so the aggregated `rk` matches
+    /// the `rk` already baked into the spend description.
+    pub alpha_bytes: [u8; 32],
 }
 
 pub struct SaplingRoundOutcome {
@@ -32,15 +37,13 @@ pub struct SaplingRoundOutcome {
 }
 
 pub async fn run_sapling_round(inputs: SaplingRoundInputs<'_>) -> Result<SaplingRoundOutcome> {
-    let mut rng = OsRng;
-    let randomized_params = RandomizedParams::new(inputs.pubkey_package, &mut rng);
-    let randomizer_bytes: [u8; 32] = {
-        use frost_rerandomized::frost_core::{Field, Group};
-        type C = reddsa::frost::redjubjub::JubjubBlake2b512;
-        <<C as frost_rerandomized::frost_core::Ciphersuite>::Group as Group>::Field::serialize(
-            randomized_params.randomizer(),
-        )
-    };
+    let _rng = OsRng;
+    use frost_rerandomized::frost_core::{Field, Group};
+    type C = reddsa::frost::redjubjub::JubjubBlake2b512;
+    let alpha_scalar = <<C as frost_rerandomized::frost_core::Ciphersuite>::Group as Group>::Field::deserialize(&inputs.alpha_bytes)
+        .map_err(|e| anyhow!("deserialize alpha as jubjub scalar: {e}"))?;
+    let randomized_params = RandomizedParams::from_randomizer(inputs.pubkey_package, alpha_scalar);
+    let randomizer_bytes: [u8; 32] = inputs.alpha_bytes;
 
     let participating_slots: Vec<usize> = (0..7)
         .filter(|i| inputs.participating_bitmask & (1 << i) != 0)
@@ -54,7 +57,12 @@ pub async fn run_sapling_round(inputs: SaplingRoundInputs<'_>) -> Result<Sapling
 
     let mut commitment_wire: Vec<(sapling::Identifier, Vec<u8>, u32)> = Vec::new();
     for &slot in &participating_slots {
-        let endpoint = inputs.operator_endpoints[slot].clone();
+        let raw_endpoint = inputs.operator_endpoints[slot].clone();
+        let endpoint = if raw_endpoint.starts_with("http") {
+            raw_endpoint.clone()
+        } else {
+            format!("http://{raw_endpoint}")
+        };
         let channel = Channel::from_shared(endpoint.clone())
             .with_context(|| format!("invalid uri for operator {slot}: {endpoint}"))?
             .connect()
@@ -90,7 +98,12 @@ pub async fn run_sapling_round(inputs: SaplingRoundInputs<'_>) -> Result<Sapling
     let mut signature_shares: HashMap<sapling::Identifier, sapling::SignatureShare> =
         HashMap::new();
     for &slot in &participating_slots {
-        let endpoint = inputs.operator_endpoints[slot].clone();
+        let raw_endpoint = inputs.operator_endpoints[slot].clone();
+        let endpoint = if raw_endpoint.starts_with("http") {
+            raw_endpoint.clone()
+        } else {
+            format!("http://{raw_endpoint}")
+        };
         let channel = Channel::from_shared(endpoint.clone())
             .with_context(|| format!("invalid uri for operator {slot}: {endpoint}"))?
             .connect()

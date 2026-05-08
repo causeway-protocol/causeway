@@ -55,12 +55,20 @@ async fn coordinator_drives_5_of_7_sapling_round_against_real_operators() {
     round_id[0] = 0xC3;
     let sighash = round_id; // v0.1: use round_id as message; matches operator's reconstruction
 
+    // Pick a fresh α for this round; the test verifies the aggregated
+    // sig under the rerandomized vk this α produces, so any uniform
+    // scalar works.
+    let mut alpha_bytes = [0u8; 32];
+    alpha_bytes[0] = 0x42;
+    alpha_bytes[31] &= 0x3F; // clamp top bits so the bytes parse as a Jubjub scalar.
+
     let outcome = run_sapling_round(SaplingRoundInputs {
         round_id,
         sighash_to_sign: sighash,
         operator_endpoints: &endpoints_arr,
         participating_bitmask: 0b001_1111, // first 5
         pubkey_package: &pubkey_package,
+        alpha_bytes,
     })
     .await
     .expect("run_sapling_round");

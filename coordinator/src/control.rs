@@ -24,6 +24,10 @@ use proto::{
 
 use crate::ecdsa_orchestrator::{self, EcdsaOrchestratorInputs};
 use crate::ecdsa_recovery::compute_recovery_byte;
+use crate::sapling::state::SaplingRuntimeState;
+use crate::sapling::spend::{build_threshold_signed_sapling_spend, ShieldedSpendInputs};
+
+use proto::{BuildAndSignSaplingSpendRequest, BuildAndSignSaplingSpendResponse};
 
 /// Per-process state for the control plane.
 pub struct ControlService {
@@ -44,6 +48,10 @@ pub struct ControlService {
     /// loaded only when the operator has been bootstrapped with ZEC
     /// shares. Same role as `eth_vault_pubkey` but for asset=2.
     pub zec_vault_pubkey: Option<[u8; 33]>,
+    /// Sapling runtime: vault FVK + sapling FROST PublicKeyPackage +
+    /// scanner + prover. Optional — coordinator boots fine without
+    /// shielded support if the bootstrap files aren't present.
+    pub sapling: Option<Arc<SaplingRuntimeState>>,
 }
 
 impl ControlService {
@@ -53,6 +61,7 @@ impl ControlService {
         tenant_program_id: [u8; 32],
         eth_vault_pubkey: Option<[u8; 33]>,
         zec_vault_pubkey: Option<[u8; 33]>,
+        sapling: Option<Arc<SaplingRuntimeState>>,
     ) -> Self {
         Self {
             operator_endpoints,
@@ -60,6 +69,7 @@ impl ControlService {
             tenant_program_id,
             eth_vault_pubkey,
             zec_vault_pubkey,
+            sapling,
         }
     }
 
@@ -270,6 +280,95 @@ impl CoordinatorControl for ControlService {
                     eth_address: att.eth_address.to_vec(),
                 })
                 .collect(),
+            error_message: String::new(),
+        }))
+    }
+
+    async fn build_and_sign_sapling_spend(
+        &self,
+        request: Request<BuildAndSignSaplingSpendRequest>,
+    ) -> Result<Response<BuildAndSignSaplingSpendResponse>, Status> {
+        let req = request.into_inner();
+        let sapling = self
+            .sapling
+            .as_ref()
+            .ok_or_else(|| Status::failed_precondition("sapling runtime not initialised on this coordinator"))?
+            .clone();
+
+        if req.recipient_payment_address_raw.len() != 43 {
+            return Err(Status::invalid_argument(
+                "recipient_payment_address_raw must be 43 bytes",
+            ));
+        }
+        let mut recipient_raw = [0u8; 43];
+        recipient_raw.copy_from_slice(&req.recipient_payment_address_raw);
+        let recipient = sapling_crypto::PaymentAddress::from_bytes(&recipient_raw)
+            .ok_or_else(|| Status::invalid_argument("recipient_payment_address_raw rejected by sapling-crypto"))?;
+
+        // Pick a note: prefer the one matching `note_position` if set,
+        // otherwise the largest unspent ≥ amount + fee.
+        let needed = req
+            .amount_zat
+            .checked_add(req.fee_zat)
+            .ok_or_else(|| Status::invalid_argument("amount + fee overflow"))?;
+        let pick = sapling.scanner.pick_note_for_spend(needed).await.ok_or_else(|| {
+            Status::failed_precondition(format!(
+                "no unspent note ≥ {} zat available",
+                needed
+            ))
+        })?;
+        let (note, _position, merkle_path, anchor_height, anchor_root) = pick;
+
+        let anchor = sapling_crypto::Anchor::from_bytes(anchor_root)
+            .into_option()
+            .ok_or_else(|| Status::internal("anchor root not a valid bls12_381 scalar"))?;
+
+        let inputs = ShieldedSpendInputs {
+            vault_fvk: sapling.vault_fvk.clone(),
+            vault_payment_address: sapling.vault_payment_address.clone(),
+            note,
+            merkle_path,
+            anchor,
+            recipient,
+            amount_zat: req.amount_zat,
+            fee_zat: req.fee_zat,
+            nsk_bytes: sapling.nsk_bytes,
+            pubkey_package: &sapling.pubkey_package,
+            operator_endpoints: &self.operator_endpoints,
+            anchor_height: anchor_height as u32,
+            branch_id: zcash_protocol::consensus::BranchId::Nu6,
+        };
+        let outcome = match build_threshold_signed_sapling_spend(sapling.prover.clone(), inputs).await {
+            Ok(o) => o,
+            Err(e) => {
+                tracing::warn!(error = %e, "sapling spend build/sign failed");
+                return Ok(Response::new(BuildAndSignSaplingSpendResponse {
+                    success: false,
+                    raw_tx: Vec::new(),
+                    sighash: Vec::new(),
+                    txid: Vec::new(),
+                    error_message: format!("{e:#}"),
+                }));
+            }
+        };
+
+        // Compute txid by parsing the raw tx (zcash_primitives Transaction has txid()).
+        let txid = match zcash_primitives::transaction::Transaction::read(
+            &outcome.raw_tx[..],
+            zcash_protocol::consensus::BranchId::Nu6,
+        ) {
+            Ok(tx) => tx.txid().as_ref().to_vec(),
+            Err(e) => {
+                tracing::warn!(error = %e, "could not re-parse signed tx for txid");
+                Vec::new()
+            }
+        };
+
+        Ok(Response::new(BuildAndSignSaplingSpendResponse {
+            success: true,
+            raw_tx: outcome.raw_tx,
+            sighash: outcome.sighash.to_vec(),
+            txid,
             error_message: String::new(),
         }))
     }

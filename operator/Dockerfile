@@ -21,6 +21,7 @@ WORKDIR /build
 COPY rust-toolchain.toml ./
 COPY operator/ operator/
 COPY crypto/frost-btc/ crypto/frost-btc/
+COPY crypto/reddsa-causeway/ crypto/reddsa-causeway/
 
 # Cargo workspace metadata is required for path-deps to resolve;
 # we don't use the root workspace because operator is intentionally

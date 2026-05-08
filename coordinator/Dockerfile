@@ -14,8 +14,12 @@ WORKDIR /build
 
 COPY rust-toolchain.toml ./
 COPY coordinator/ coordinator/
+COPY operator/ operator/
 COPY crypto/frost-btc/ crypto/frost-btc/
 COPY crypto/reddsa-causeway/ crypto/reddsa-causeway/
+# build.rs references ../cli/proto/lwd/*.proto for the lightwalletd
+# client codegen — coordinator subscribes to compact blocks via lwd.
+COPY cli/proto/ cli/proto/
 
 WORKDIR /build/coordinator
 RUN cargo build --release --bin causeway-coordinator

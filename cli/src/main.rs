@@ -110,6 +110,14 @@ enum Cmd {
         #[arg(long, default_value = "./bootstrap")]
         output_dir: std::path::PathBuf,
     },
+    /// Run trusted-dealer FROST-RedJubjub keygen + derive vault FVK and
+    /// payment address. Writes per-operator share files, the coordinator
+    /// PublicKeyPackage hex/json, and the vault FVK json with bech32
+    /// zaddr.
+    BootstrapOperatorsSapling {
+        #[arg(long, default_value = "./bootstrap")]
+        output_dir: std::path::PathBuf,
+    },
     /// Drive a signing round through the coordinator and print the
     /// resulting BIP-340 signature. Requires the coordinator daemon to
     /// be reachable at `--coordinator`.
@@ -332,6 +340,26 @@ enum Cmd {
         #[arg(long, default_value = "testnet")]
         network: String,
     },
+    /// End-to-end Sapling shielded spend through the coordinator.
+    /// Coordinator picks an unspent vault note, builds the v5 PCZT,
+    /// runs Groth16, drives the FROST round, and returns a raw v5 tx;
+    /// the CLI broadcasts it via zcashd `sendrawtransaction`.
+    InitiateSaplingSend {
+        /// Coordinator gRPC URL, e.g. http://localhost:50090.
+        #[arg(long, default_value = "http://localhost:50090")]
+        coordinator: String,
+        /// zcashd JSON-RPC URL, e.g. http://user:pass@localhost:18232.
+        #[arg(long, default_value = "http://causeway:causeway_dev@localhost:18232")]
+        zcashd_rpc_url: String,
+        /// Recipient bech32 sapling address (zregtestsapling1... /
+        /// ztestsapling1... / zs1...).
+        #[arg(long)]
+        to: String,
+        #[arg(long)]
+        amount_zat: u64,
+        #[arg(long, default_value_t = 15_000)]
+        fee_zat: u64,
+    },
     /// Print the per-user BTC vault address. Each user gets a distinct
     /// address keyed on their Solana pubkey via the Causeway tenant
     /// tweak. No on-chain action.
@@ -524,6 +552,9 @@ async fn main() -> Result<()> {
         }
         Cmd::BootstrapOperatorsZec { asset, epoch, output_dir } => {
             commands::bootstrap_operators_zec::run(&asset, epoch, &output_dir)?;
+        }
+        Cmd::BootstrapOperatorsSapling { output_dir } => {
+            commands::bootstrap_operators_sapling::run(&output_dir)?;
         }
         Cmd::CoordinateSign { path, bitmask, sighash, coordinator, verify_bootstrap_dir } => {
             commands::coordinate_sign::run(
@@ -747,6 +778,22 @@ async fn main() -> Result<()> {
                 amount_zat,
                 deadline_slots,
                 target,
+            )
+            .await?;
+        }
+        Cmd::InitiateSaplingSend {
+            coordinator,
+            zcashd_rpc_url,
+            to,
+            amount_zat,
+            fee_zat,
+        } => {
+            commands::initiate_sapling_send::run(
+                &coordinator,
+                &zcashd_rpc_url,
+                &to,
+                amount_zat,
+                fee_zat,
             )
             .await?;
         }
