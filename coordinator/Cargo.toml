@@ -37,6 +37,8 @@ rand = "0.8"
 sqlx = { version = "0.8", features = ["runtime-tokio", "postgres", "macros", "chrono", "uuid"] }
 causeway-frost-btc = { path = "../crypto/frost-btc" }
 causeway-reddsa = { path = "../crypto/reddsa-causeway" }
+frost-rerandomized = "=0.6"
+reddsa = { version = "=0.5.1", features = ["frost"] }
 sapling-crypto = "0.7"
 orchard = "0.13"
 zcash_primitives = "0.27"
@@ -56,6 +58,9 @@ sha3 = "0.10"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util"] }
+tokio-stream = { version = "0.1", features = ["net"] }
+causeway-operator = { path = "../operator" }
+rand = "0.8"
 
 [build-dependencies]
 tonic-build = "0.12"
