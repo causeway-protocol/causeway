@@ -10,6 +10,7 @@ pub mod complete_and_broadcast_orchard;
 pub mod complete_and_broadcast_sapling;
 pub mod initiate_orchard_send;
 pub mod initiate_sapling_send;
+pub mod m2_demo;
 pub mod open_vault_orchard;
 pub mod open_vault_sapling;
 pub mod broadcast;
