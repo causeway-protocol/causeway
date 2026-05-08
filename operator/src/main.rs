@@ -162,12 +162,48 @@ async fn main() -> Result<()> {
         tracing::info!("no ECDSA shares (ETH or ZEC) — running BTC-only");
     }
 
+    // Sapling FROST-RedJubjub. Optional — gated on
+    // `sapling-shares/operator-{index}.json` existing on disk.
+    let sapling_share_path = std::env::var("CAUSEWAY_OPERATOR_SAPLING_SHARE_PATH")
+        .unwrap_or_else(|_| format!("/var/causeway/sapling-shares/operator-{}.json", index));
+    if std::path::Path::new(&sapling_share_path).exists() {
+        match load_sapling_share(std::path::Path::new(&sapling_share_path)) {
+            Ok(handler) => {
+                tracing::info!(
+                    asset = "Sapling",
+                    "Sapling FROST share loaded; ReddsaSigning service registered"
+                );
+                let svc = causeway_operator::sapling::grpc::ReddsaSigningService::new(
+                    Arc::new(handler),
+                );
+                server_builder_with_btc = server_builder_with_btc.add_service(
+                    causeway_reddsa::wire::reddsa_signing_server::ReddsaSigningServer::new(svc),
+                );
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "Sapling share found but failed to load");
+            }
+        }
+    } else {
+        tracing::info!(sapling_share_path = %sapling_share_path, "no Sapling share present");
+    }
+
     tracing::info!(%addr, "operator gRPC server listening");
     server_builder_with_btc
         .serve(addr)
         .await
         .context("operator gRPC server")?;
     Ok(())
+}
+
+fn load_sapling_share(
+    path: &std::path::Path,
+) -> Result<causeway_operator::sapling::handler::SaplingHandler> {
+    let raw = std::fs::read_to_string(path).context("read sapling share file")?;
+    let envelope: causeway_reddsa::share::SaplingShareFile =
+        serde_json::from_str(&raw).context("parse sapling share envelope")?;
+    causeway_operator::sapling::handler::SaplingHandler::from_share_file(envelope)
+        .map_err(|e| anyhow::anyhow!("from_share_file: {e}"))
 }
 
 fn decode_32(hex_str: &str) -> Result<[u8; 32]> {
