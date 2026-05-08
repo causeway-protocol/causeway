@@ -49,6 +49,7 @@ sha3 = "0.10"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util"] }
+tokio-stream = { version = "0.1", features = ["net"] }
 # We don't depend on the `causeway` program crate directly — anchor's
 # transitive zeroize <1.4 pin conflicts with our zeroize 1.3 baseline,
 # and even the unified pin breaks frost-secp256k1-tr's expectations.

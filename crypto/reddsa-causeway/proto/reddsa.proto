@@ -1,0 +1,85 @@
+syntax = "proto3";
+
+// Coordinator ↔ operator messages for FROST-RedJubjub (Sapling) and
+// FROST-RedPallas (Orchard) threshold signing.
+//
+// Mirrors `causeway.frost_btc.v1.OperatorSigning` shape. The same
+// 4-step round (Begin → Round1 → Round2 → Aggregate) drives both
+// pools; the `pool` field disambiguates which ciphersuite to use.
+
+package causeway.reddsa.v1;
+
+enum Pool {
+  POOL_UNSPECIFIED = 0;
+  POOL_SAPLING = 1;
+  POOL_ORCHARD = 2;
+}
+
+message ReddsaRoundId {
+  bytes bytes = 1; // 32 bytes
+}
+
+message BeginReddsaRoundRequest {
+  ReddsaRoundId round_id = 1;
+  Pool pool = 2;
+  uint32 attempt_index = 3;
+  bytes signing_request_pda = 4;          // 32 bytes
+  uint32 participating_operators_bitmask = 5;
+  // Per-spend message the operators sign. For Sapling/Orchard this is
+  // the ZIP-244 v5 shielded sighash.
+  bytes sighash_to_sign = 6;              // 32 bytes
+  // Per-spend rerandomizer scalar `α` (32-byte little-endian Jubjub
+  // or Pallas field element). Coordinator picks a fresh α per spend
+  // and distributes it alongside the SigningPackage.
+  bytes randomizer_bytes = 7;             // 32 bytes
+}
+
+enum BeginReddsaRoundOutcome {
+  BEGIN_REDDSA_OUTCOME_UNSPECIFIED = 0;
+  BEGIN_REDDSA_OUTCOME_OK = 1;
+  BEGIN_REDDSA_OUTCOME_NOT_BOOTSTRAPPED = 2;
+  BEGIN_REDDSA_OUTCOME_ALREADY_RUNNING = 3;
+}
+
+message BeginReddsaRoundResponse {
+  BeginReddsaRoundOutcome outcome = 1;
+  // Bincode-serialized `SigningCommitments`. Coordinator collects all
+  // 5-of-7 then assembles the SigningPackage and submits via
+  // `SubmitReddsaShares`.
+  bytes commitment_bytes = 2;
+  // Operator's identifier (1..=7). Echoed back so the coordinator's
+  // BTreeMap<Identifier, SigningCommitments> indexes correctly even
+  // if the gRPC response order doesn't match the request fan-out.
+  uint32 participant_id = 3;
+}
+
+message ReddsaCommitment {
+  uint32 participant_id = 1;
+  bytes commitment_bytes = 2;
+}
+
+message SubmitReddsaRound2Request {
+  ReddsaRoundId round_id = 1;
+  Pool pool = 2;
+  // All collected commitments. The recipient operator deserializes,
+  // builds its SigningPackage, and signs.
+  repeated ReddsaCommitment commitments = 3;
+}
+
+enum SubmitReddsaShareOutcome {
+  SUBMIT_REDDSA_SHARE_OUTCOME_UNSPECIFIED = 0;
+  SUBMIT_REDDSA_SHARE_OUTCOME_OK = 1;
+  SUBMIT_REDDSA_SHARE_OUTCOME_NO_NONCE = 2;
+  SUBMIT_REDDSA_SHARE_OUTCOME_DESERIALIZATION_FAILED = 3;
+}
+
+message SubmitReddsaRound2Response {
+  SubmitReddsaShareOutcome outcome = 1;
+  bytes signature_share_bytes = 2;
+  uint32 participant_id = 3;
+}
+
+service ReddsaSigning {
+  rpc BeginReddsaRound(BeginReddsaRoundRequest) returns (BeginReddsaRoundResponse);
+  rpc SubmitReddsaRound2(SubmitReddsaRound2Request) returns (SubmitReddsaRound2Response);
+}

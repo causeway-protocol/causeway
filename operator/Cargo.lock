@@ -506,6 +506,7 @@ dependencies = [
  "sqlx",
  "thiserror 1.0.69",
  "tokio",
+ "tokio-stream",
  "tonic",
  "tonic-build",
  "tracing",
@@ -521,12 +522,15 @@ dependencies = [
  "group",
  "hex",
  "jubjub",
+ "prost",
  "rand",
  "rand_core",
  "reddsa",
  "serde",
  "sha2",
  "thiserror 1.0.69",
+ "tonic",
+ "tonic-build",
 ]
 
 [[package]]

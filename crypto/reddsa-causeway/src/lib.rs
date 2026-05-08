@@ -18,4 +18,6 @@ pub mod orchard;
 pub mod sapling;
 pub mod share;
 pub mod tweak;
+pub mod wire;
+pub mod wire_codec;
 

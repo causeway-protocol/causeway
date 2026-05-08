@@ -5,5 +5,6 @@
 //! the coordinator, and persists nonces between rounds in the same
 //! transcript-DB shape the BTC FROST handler uses.
 
+pub mod grpc;
 pub mod handler;
 pub mod round;
