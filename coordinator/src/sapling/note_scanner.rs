@@ -102,6 +102,29 @@ impl SaplingScannerHandle {
         for n in candidates {
             if n.note.value().inner() >= min_value_zat {
                 let path = n.witness.path()?;
+                // Diagnostic: the merkle path must verify against the anchor we're
+                // pairing it with. If they don't agree, zcashd will reject with
+                // -25 (missing inputs) even though both look individually sane.
+                let cmu_bytes: [u8; 32] = n.note.cmu().to_bytes();
+                let leaf_node = Node::from_bytes(cmu_bytes)
+                    .into_option()
+                    .expect("note cmu must be a valid Node");
+                let path_root: Anchor = path.root(leaf_node).into();
+                let path_root_bytes = path_root.to_bytes();
+                if path_root_bytes != anchor.1 {
+                    tracing::error!(
+                        position = u64::from(n.position),
+                        path_root = %hex::encode(path_root_bytes),
+                        anchor_root = %hex::encode(anchor.1),
+                        "pick_note_for_spend: path root ≠ anchor root — spend will be rejected"
+                    );
+                } else {
+                    tracing::info!(
+                        position = u64::from(n.position),
+                        root = %hex::encode(anchor.1),
+                        "pick_note_for_spend: path root matches anchor"
+                    );
+                }
                 return Some((n.note.clone(), n.position, path, anchor.0, anchor.1));
             }
         }
@@ -117,6 +140,53 @@ pub async fn run_scanner_loop(
         .await
         .with_context(|| format!("connect lwd at {lwd_url}"))?;
     let prepared_ivk = PreparedIncomingViewingKey::new(&handle.ivk);
+
+    // Optional starting height — set via CAUSEWAY_SAPLING_SCANNER_START_HEIGHT
+    // env. On mainnet the full ~2.7M-block replay from height 1 is
+    // pointless when the vault was funded at some recent block H; the
+    // operator can pin `start = H - 1` so the scanner only fetches
+    // blocks from H onwards. Defaults to 0 (full replay) on regtest.
+    let configured_start: u64 = std::env::var("CAUSEWAY_SAPLING_SCANNER_START_HEIGHT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    if configured_start > 0 {
+        // Pin scanner past genesis: bootstrap the local FrontierTree
+        // from lightwalletd's GetTreeState at `start - 1` so the first
+        // cmu we append builds on top of the real chain-wide tree, not
+        // an empty one. Without this seed our local anchor never
+        // matches the network's, and spends are rejected as missing
+        // inputs.
+        let seed_height = configured_start - 1;
+        let tree_hex = lwd
+            .get_sapling_tree_state(seed_height)
+            .await
+            .with_context(|| format!("seed sapling tree at height {seed_height}"))?;
+        let tree_bytes = hex::decode(tree_hex.trim())
+            .context("decode sapling_tree hex from lwd")?;
+        let seeded_tree: FrontierTree<Node, 32> =
+            zcash_primitives::merkle_tree::read_commitment_tree::<Node, _, 32>(
+                std::io::Cursor::new(&tree_bytes),
+            )
+            .context("deserialize sapling commitment tree from lwd")?;
+        let seed_root_bytes = {
+            let root: Anchor = seeded_tree.root().into();
+            root.to_bytes()
+        };
+        let mut s = handle.state.write().await;
+        if s.last_seen_height < configured_start {
+            s.tree = seeded_tree;
+            s.current_anchor = Some((seed_height, seed_root_bytes));
+            s.last_seen_height = seed_height;
+            tracing::info!(
+                start_at = configured_start,
+                seed_height,
+                tree_bytes = tree_bytes.len(),
+                seed_root_hex = %hex::encode(seed_root_bytes),
+                "scanner: seeded commitment tree from lwd GetTreeState"
+            );
+        }
+    }
 
     loop {
         let tip = match lwd.current_tip().await {
@@ -151,7 +221,39 @@ pub async fn run_scanner_loop(
                         tracing::warn!(error = %e, "ingest_block failed");
                     }
                 }
-                Ok(None) => break,
+                Ok(None) => {
+                    // End-of-range diagnostic: compare our local tree root
+                    // to the network's at the same height. Drift here is
+                    // the exact failure mode that surfaces as lwd error
+                    // -25 (missing inputs) at broadcast.
+                    let (last_h, local_root) = {
+                        let s = handle.state.read().await;
+                        let root: Anchor = s.tree.root().into();
+                        (s.last_seen_height, root.to_bytes())
+                    };
+                    match lwd.get_sapling_tree_state(last_h).await {
+                        Ok(net_hex) => {
+                            if let Ok(net_bytes) = hex::decode(net_hex.trim()) {
+                                if let Ok(net_tree) = zcash_primitives::merkle_tree::read_commitment_tree::<Node, _, 32>(std::io::Cursor::new(&net_bytes)) {
+                                    let net_root: Anchor = net_tree.root().into();
+                                    let net_root_b = net_root.to_bytes();
+                                    if net_root_b == local_root {
+                                        tracing::info!(height = last_h, root = %hex::encode(local_root), "scanner: tree root MATCH against network");
+                                    } else {
+                                        tracing::error!(
+                                            height = last_h,
+                                            local = %hex::encode(local_root),
+                                            network = %hex::encode(net_root_b),
+                                            "scanner: tree root MISMATCH against network — spends will be rejected"
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        Err(e) => tracing::warn!(error = %e, "verify get_sapling_tree_state failed"),
+                    }
+                    break;
+                }
                 Err(e) => {
                     tracing::warn!(error = %e, "stream error; reconnecting");
                     break;

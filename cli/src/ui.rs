@@ -112,6 +112,12 @@ pub fn btc_tx_link(txid: &str, network: &str) -> String {
 /// explorer — we emit an `eth_getTransactionByHash` curl recipe so the
 /// demo viewer can still inspect the broadcast tx locally.
 pub fn eth_tx_link(tx_hash_hex: &str, eth_rpc_url: &str) -> String {
+    if eth_rpc_url.contains("sepolia.base") {
+        return format!("https://sepolia.basescan.org/tx/{}", tx_hash_hex);
+    }
+    if eth_rpc_url.contains("mainnet.base") || eth_rpc_url.contains("base.org") {
+        return format!("https://basescan.org/tx/{}", tx_hash_hex);
+    }
     if eth_rpc_url.contains("sepolia") {
         return format!("https://sepolia.etherscan.io/tx/{}", tx_hash_hex);
     }

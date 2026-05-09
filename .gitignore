@@ -54,3 +54,4 @@ docs/
 # Logs
 *.log
 logs/
+bootstrap-mainnet/

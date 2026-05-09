@@ -73,9 +73,17 @@ pub fn resolve_eth_rpc_url(network: &str, default_url: &str) -> String {
             .unwrap_or_else(|_| "https://ethereum-sepolia-rpc.publicnode.com".to_string()),
         "mainnet" => std::env::var("CAUSEWAY_MAINNET_RPC_URL")
             .unwrap_or_else(|_| "https://eth.llamarpc.com".to_string()),
+        // Base is an EVM L2 — same RPC shape as mainnet, just a
+        // different chain_id (8453). The CLI's tx-build pulls
+        // chain_id from the RPC dynamically, so no per-network code
+        // path is needed beyond resolving the URL.
+        "base" | "base-mainnet" => std::env::var("CAUSEWAY_BASE_RPC_URL")
+            .unwrap_or_else(|_| "https://mainnet.base.org".to_string()),
+        "base-sepolia" => std::env::var("CAUSEWAY_BASE_SEPOLIA_RPC_URL")
+            .unwrap_or_else(|_| "https://sepolia.base.org".to_string()),
         url if url.starts_with("http://") || url.starts_with("https://") => url.to_string(),
         other => panic!(
-            "unknown --network value '{other}'; expected anvil|sepolia|mainnet|<http(s) url>"
+            "unknown --network value '{other}'; expected anvil|sepolia|mainnet|base|base-sepolia|<http(s) url>"
         ),
     }
 }

@@ -336,14 +336,25 @@ pub async fn run(
     ui::step("signed tx size:", &format!("{} bytes", signed_hex.len() / 2));
 
     println!();
-    println!("  {} broadcasting via bitcoind...", ui::dim("→"));
-    let txid = bitcoind
-        .send_raw_transaction(&signed_hex)
-        .await
-        .context("broadcast")?;
-    ui::ok(&format!("{} {}", ui::bold("broadcast accepted"), ui::dim("(on testnet4)")));
+    let mempool_url = std::env::var("CAUSEWAY_MEMPOOL_API_URL").ok();
+    let txid = if let Some(url) = mempool_url {
+        println!("  {} broadcasting via mempool.space ({})...", ui::dim("→"), url);
+        let client = crate::mempool_space::MempoolSpaceClient::new(url);
+        client
+            .send_raw_transaction(&signed_hex)
+            .await
+            .context("broadcast")?
+    } else {
+        println!("  {} broadcasting via bitcoind...", ui::dim("→"));
+        bitcoind
+            .send_raw_transaction(&signed_hex)
+            .await
+            .context("broadcast")?
+    };
+    let network_label = std::env::var("CAUSEWAY_BTC_NETWORK").unwrap_or_else(|_| "testnet4".into());
+    ui::ok(&format!("{} {}", ui::bold("broadcast accepted"), ui::dim(&format!("(on {network_label})"))));
     ui::step("txid:", &ui::green(&txid));
-    ui::step("explorer:", &ui::dim(&ui::btc_tx_link(&txid, "testnet4")));
+    ui::step("explorer:", &ui::dim(&ui::btc_tx_link(&txid, &network_label)));
     println!();
     Ok(())
 }

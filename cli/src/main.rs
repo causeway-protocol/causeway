@@ -23,6 +23,7 @@ mod bitcoind;
 mod commands;
 mod config;
 mod eth_rpc;
+mod mempool_space;
 mod solana_rpc;
 mod solana_tx;
 mod ui;
@@ -117,6 +118,11 @@ enum Cmd {
     BootstrapOperatorsSapling {
         #[arg(long, default_value = "./bootstrap")]
         output_dir: std::path::PathBuf,
+        /// `regtest` (default) | `testnet` | `mainnet`. Controls the
+        /// bech32 hrp (zregtestsapling / ztestsapling / zs) and the
+        /// `network` field in the generated FVK json.
+        #[arg(long, default_value = "regtest")]
+        network: String,
     },
     /// Drive a signing round through the coordinator and print the
     /// resulting BIP-340 signature. Requires the coordinator daemon to
@@ -609,8 +615,8 @@ async fn main() -> Result<()> {
         Cmd::BootstrapOperatorsZec { asset, epoch, output_dir } => {
             commands::bootstrap_operators_zec::run(&asset, epoch, &output_dir)?;
         }
-        Cmd::BootstrapOperatorsSapling { output_dir } => {
-            commands::bootstrap_operators_sapling::run(&output_dir)?;
+        Cmd::BootstrapOperatorsSapling { output_dir, network } => {
+            commands::bootstrap_operators_sapling::run(&output_dir, &network)?;
         }
         Cmd::CoordinateSign { path, bitmask, sighash, coordinator, verify_bootstrap_dir } => {
             commands::coordinate_sign::run(

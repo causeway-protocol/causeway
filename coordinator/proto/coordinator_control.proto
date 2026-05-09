@@ -238,10 +238,61 @@ message RunSaplingSigningRoundResponse {
   string error_message = 7;
 }
 
+// Sapling vault address discovery. A dApp can't reconstruct a vault's
+// zaddr from on-chain state alone: the bech32 payload commits to the
+// vault's full Sapling FullViewingKey (ak ‖ nk ‖ ovk) plus a chosen
+// diversifier, but only `ak` is published on-chain (in
+// `Vault.threshold_pubkey`). nk/ovk/diversifier live in the
+// coordinator's process. This RPC surfaces them — the bech32 zaddr
+// itself is public information (a deposit address), even though the
+// material that produces it is private.
+message GetSaplingVaultAddressRequest {
+  // Optional. If omitted, the coordinator returns the single
+  // configured vault address (M2.0 single-vault deployment). For
+  // multi-vault deployments this field disambiguates.
+  bytes vault = 1;
+}
+
+message GetSaplingVaultAddressResponse {
+  bool success = 1;
+  // Bech32 payment-address string (zs1… / ztestsapling1… / zregtestsapling1…).
+  string payment_address_bech32 = 2;
+  // Raw 43 bytes — the bech32 payload (diversifier(11) ‖ pk_d(32)).
+  // Callers building a Sapling spend on the dApp side need this raw
+  // form to pass to BuildAndSignSaplingSpend / PrepareSaplingSpend.
+  bytes payment_address_raw = 3;
+  // Network the coordinator is configured for ("mainnet" |
+  // "testnet" | "regtest").
+  string network = 4;
+  string error_message = 5;
+}
+
 service CoordinatorControl {
   rpc RunSigningRound(RunSigningRoundRequest) returns (RunSigningRoundResponse);
   rpc RunEcdsaSigningRound(RunEcdsaSigningRoundRequest) returns (RunEcdsaSigningRoundResponse);
   rpc BuildAndSignSaplingSpend(BuildAndSignSaplingSpendRequest) returns (BuildAndSignSaplingSpendResponse);
   rpc PrepareSaplingSpend(PrepareSaplingSpendRequest) returns (PrepareSaplingSpendResponse);
   rpc RunSaplingSigningRound(RunSaplingSigningRoundRequest) returns (RunSaplingSigningRoundResponse);
+  rpc GetSaplingVaultAddress(GetSaplingVaultAddressRequest) returns (GetSaplingVaultAddressResponse);
+  rpc BroadcastSaplingTx(BroadcastSaplingTxRequest) returns (BroadcastSaplingTxResponse);
+}
+
+// Broadcast a v5 Sapling transaction via the coordinator's configured
+// lightwalletd. dApps that hold a coordinator-signed `raw_tx` (from
+// RunSaplingSigningRound) use this to ship it to mainnet without
+// running their own lightwalletd/zcashd. The coordinator forwards via
+// `lightwalletd::SendTransaction`; whatever error code lwd returns is
+// surfaced verbatim.
+message BroadcastSaplingTxRequest {
+  bytes raw_tx = 1; // v5 transaction bytes
+}
+
+message BroadcastSaplingTxResponse {
+  bool success = 1;
+  // 32-byte transaction id. Computed locally from raw_tx (the lwd
+  // SendResponse doesn't return one).
+  bytes txid = 2;
+  // lightwalletd error code if non-zero. 0 means success.
+  int32 lwd_error_code = 3;
+  string error_message = 4;
 }

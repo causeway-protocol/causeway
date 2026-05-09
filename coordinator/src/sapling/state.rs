@@ -50,6 +50,7 @@ pub struct SaplingRuntimeState {
     pub scanner: SaplingScannerHandle,
     pub prover: Arc<SaplingProverHost>,
     pub network: String,
+    pub lwd_url: String,
 }
 
 impl SaplingRuntimeState {
@@ -58,6 +59,7 @@ impl SaplingRuntimeState {
         pkp_path: &Path,
         spend_params: &Path,
         output_params: &Path,
+        lwd_url: String,
     ) -> Result<Self> {
         let fvk_raw = std::fs::read_to_string(fvk_path)
             .with_context(|| format!("read sapling-vault-fvk.json at {}", fvk_path.display()))?;
@@ -137,6 +139,7 @@ impl SaplingRuntimeState {
             scanner,
             prover,
             network: fvk_json.network,
+            lwd_url,
         })
     }
 }

@@ -53,7 +53,15 @@ struct SaplingVaultFvkJson {
     network: String,
 }
 
-pub fn run(output_dir: &Path) -> Result<()> {
+pub fn run(output_dir: &Path, network: &str) -> Result<()> {
+    let (hrp, network_label) = match network {
+        "mainnet" => ("zs", "mainnet"),
+        "testnet" => ("ztestsapling", "testnet"),
+        "regtest" | "" => ("zregtestsapling", "regtest"),
+        other => anyhow::bail!(
+            "unknown sapling network '{other}'; expected regtest|testnet|mainnet"
+        ),
+    };
     let mut rng = thread_rng();
     let (shares, pubkey_package) = keys::generate_with_dealer(
         N_OP,
@@ -138,7 +146,7 @@ pub fn run(output_dir: &Path) -> Result<()> {
     };
     let raw43: [u8; 43] = payment_address.to_bytes();
     let bech32_addr = bech32::encode::<bech32::Bech32>(
-        bech32::Hrp::parse("zregtestsapling").map_err(|e| anyhow!("hrp: {e}"))?,
+        bech32::Hrp::parse(hrp).map_err(|e| anyhow!("hrp: {e}"))?,
         &raw43,
     )
     .map_err(|e| anyhow!("bech32 encode: {e}"))?;
@@ -150,7 +158,7 @@ pub fn run(output_dir: &Path) -> Result<()> {
         diversifier_hex: hex::encode(diversifier.0),
         payment_address_bech32: bech32_addr.clone(),
         payment_address_raw_hex: hex::encode(raw43),
-        network: "regtest".to_string(),
+        network: network_label.to_string(),
     };
     std::fs::write(
         output_dir.join("sapling-vault-fvk.json"),

@@ -32,7 +32,9 @@ use crate::sapling::spend::{
 use crate::sapling::state::SaplingRuntimeState;
 
 use proto::{
+    BroadcastSaplingTxRequest, BroadcastSaplingTxResponse,
     BuildAndSignSaplingSpendRequest, BuildAndSignSaplingSpendResponse,
+    GetSaplingVaultAddressRequest, GetSaplingVaultAddressResponse,
     PrepareSaplingSpendRequest, PrepareSaplingSpendResponse,
     RunSaplingSigningRoundRequest, RunSaplingSigningRoundResponse,
 };
@@ -350,7 +352,7 @@ impl CoordinatorControl for ControlService {
             pubkey_package: &sapling.pubkey_package,
             operator_endpoints: &self.operator_endpoints,
             anchor_height: anchor_height as u32,
-            branch_id: zcash_protocol::consensus::BranchId::Nu6,
+            branch_id: zcash_protocol::consensus::BranchId::Nu6_1,
         };
         let outcome = match build_threshold_signed_sapling_spend(sapling.prover.clone(), inputs).await {
             Ok(o) => o,
@@ -369,7 +371,7 @@ impl CoordinatorControl for ControlService {
         // Compute txid by parsing the raw tx (zcash_primitives Transaction has txid()).
         let txid = match zcash_primitives::transaction::Transaction::read(
             &outcome.raw_tx[..],
-            zcash_protocol::consensus::BranchId::Nu6,
+            zcash_protocol::consensus::BranchId::Nu6_1,
         ) {
             Ok(tx) => tx.txid().as_ref().to_vec(),
             Err(e) => {
@@ -445,7 +447,7 @@ impl CoordinatorControl for ControlService {
             fee_zat: req.fee_zat,
             nsk_bytes: sapling.nsk_bytes,
             anchor_height: anchor_height as u32,
-            branch_id: zcash_protocol::consensus::BranchId::Nu6,
+            branch_id: zcash_protocol::consensus::BranchId::Nu6_1,
             vault_pda: vault,
             derivation_path_hash: path_hash,
         };
@@ -588,7 +590,7 @@ impl CoordinatorControl for ControlService {
 
         let txid = match zcash_primitives::transaction::Transaction::read(
             &out.raw_tx[..],
-            zcash_protocol::consensus::BranchId::Nu6,
+            zcash_protocol::consensus::BranchId::Nu6_1,
         ) {
             Ok(tx) => tx.txid().as_ref().to_vec(),
             Err(e) => {
@@ -606,6 +608,107 @@ impl CoordinatorControl for ControlService {
             txid,
             error_message: String::new(),
         }))
+    }
+
+    async fn get_sapling_vault_address(
+        &self,
+        _request: Request<GetSaplingVaultAddressRequest>,
+    ) -> Result<Response<GetSaplingVaultAddressResponse>, Status> {
+        let sapling = self.sapling.as_ref().ok_or_else(|| {
+            Status::failed_precondition("sapling runtime not initialised on this coordinator")
+        })?;
+        let raw43: [u8; 43] = sapling.vault_payment_address.to_bytes();
+        let hrp_str = match sapling.network.as_str() {
+            "mainnet" => "zs",
+            "testnet" => "ztestsapling",
+            "regtest" => "zregtestsapling",
+            other => {
+                return Ok(Response::new(GetSaplingVaultAddressResponse {
+                    success: false,
+                    payment_address_bech32: String::new(),
+                    payment_address_raw: Vec::new(),
+                    network: other.to_string(),
+                    error_message: format!("unknown sapling network '{other}'"),
+                }));
+            }
+        };
+        let hrp = bech32::Hrp::parse(hrp_str)
+            .map_err(|e| Status::internal(format!("hrp parse: {e}")))?;
+        let bech32_addr = bech32::encode::<bech32::Bech32>(hrp, &raw43)
+            .map_err(|e| Status::internal(format!("bech32 encode: {e}")))?;
+        Ok(Response::new(GetSaplingVaultAddressResponse {
+            success: true,
+            payment_address_bech32: bech32_addr,
+            payment_address_raw: raw43.to_vec(),
+            network: sapling.network.clone(),
+            error_message: String::new(),
+        }))
+    }
+
+    async fn broadcast_sapling_tx(
+        &self,
+        request: Request<BroadcastSaplingTxRequest>,
+    ) -> Result<Response<BroadcastSaplingTxResponse>, Status> {
+        let sapling = self.sapling.as_ref().ok_or_else(|| {
+            Status::failed_precondition("sapling runtime not initialised on this coordinator")
+        })?;
+        let raw_tx = request.into_inner().raw_tx;
+        if raw_tx.is_empty() {
+            return Ok(Response::new(BroadcastSaplingTxResponse {
+                success: false,
+                txid: Vec::new(),
+                lwd_error_code: 0,
+                error_message: "raw_tx is empty".into(),
+            }));
+        }
+
+        let txid = match zcash_primitives::transaction::Transaction::read(
+            &raw_tx[..],
+            zcash_protocol::consensus::BranchId::Nu6_1,
+        ) {
+            Ok(tx) => tx.txid().as_ref().to_vec(),
+            Err(e) => {
+                return Ok(Response::new(BroadcastSaplingTxResponse {
+                    success: false,
+                    txid: Vec::new(),
+                    lwd_error_code: 0,
+                    error_message: format!("raw_tx parse failed: {e}"),
+                }));
+            }
+        };
+
+        let mut lwd = match crate::sapling::lwd_subscribe::LwdClient::connect(&sapling.lwd_url).await {
+            Ok(c) => c,
+            Err(e) => {
+                return Ok(Response::new(BroadcastSaplingTxResponse {
+                    success: false,
+                    txid,
+                    lwd_error_code: 0,
+                    error_message: format!("connect lwd: {e:#}"),
+                }));
+            }
+        };
+
+        match lwd.send_transaction(raw_tx).await {
+            Ok(0) => Ok(Response::new(BroadcastSaplingTxResponse {
+                success: true,
+                txid,
+                lwd_error_code: 0,
+                error_message: String::new(),
+            })),
+            Ok(code) => Ok(Response::new(BroadcastSaplingTxResponse {
+                success: false,
+                txid,
+                lwd_error_code: code,
+                error_message: format!("lwd rejected tx with error code {code}"),
+            })),
+            Err(e) => Ok(Response::new(BroadcastSaplingTxResponse {
+                success: false,
+                txid,
+                lwd_error_code: 0,
+                error_message: format!("lwd send_transaction: {e:#}"),
+            })),
+        }
     }
 }
 

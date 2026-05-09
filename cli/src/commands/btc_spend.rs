@@ -160,10 +160,17 @@ pub async fn run(
     let raw_hex = serialize_hex(&tx);
     println!("raw signed tx hex ({} bytes): {}", raw_hex.len() / 2, raw_hex);
 
-    let txid = bitcoind
-        .send_raw_transaction(&raw_hex)
-        .await
-        .context("broadcast signed tx")?;
+    let txid = if let Ok(url) = std::env::var("CAUSEWAY_MEMPOOL_API_URL") {
+        crate::mempool_space::MempoolSpaceClient::new(url)
+            .send_raw_transaction(&raw_hex)
+            .await
+            .context("broadcast signed tx via mempool.space")?
+    } else {
+        bitcoind
+            .send_raw_transaction(&raw_hex)
+            .await
+            .context("broadcast signed tx")?
+    };
     println!("✓ broadcast: txid {txid}");
     Ok(())
 }

@@ -127,9 +127,9 @@ pub struct RequestSigning<'info> {
         ],
         bump,
     )]
-    pub signing_request: Account<'info, SigningRequest>,
+    pub signing_request: Box<Account<'info, SigningRequest>>,
 
-    pub vault: Account<'info, Vault>,
+    pub vault: Box<Account<'info, Vault>>,
 
     /// Tenant program owning the authority PDA. Verified to be `executable`
     /// in the I3 check that lands alongside this scaffold.

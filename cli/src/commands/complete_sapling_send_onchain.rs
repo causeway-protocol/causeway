@@ -242,10 +242,45 @@ pub async fn run(
     ));
     ui::step("solana sig:", &ui::green(&cs_sig.to_string()));
 
-    // Phase 3: broadcast raw_tx via zcashd ------------------------------
+    // Phase 3: broadcast raw_tx. ------------------------------------
+    // Two backends:
+    //   * zcashd JSON-RPC `sendrawtransaction` — for regtest where we
+    //     have a local zcashd in compose.
+    //   * lightwalletd `SendTransaction` gRPC — for mainnet/testnet
+    //     where there's no public zcashd RPC but plenty of public
+    //     lightwalletd endpoints. Pick by setting
+    //     CAUSEWAY_LIGHTWALLETD_URL (overrides --zcashd-rpc-url).
     if !broadcast {
         println!();
         ui::ok("done — broadcast skipped (--no-broadcast)");
+        return Ok(());
+    }
+    if let Ok(lwd_url) = std::env::var("CAUSEWAY_LIGHTWALLETD_URL") {
+        println!();
+        println!(
+            "  {} broadcasting via lightwalletd {} (SendTransaction gRPC)…",
+            ui::dim("→"),
+            lwd_url
+        );
+        let mut lwd = crate::zec_rpc::LightwalletdClient::connect(&lwd_url)
+            .await
+            .with_context(|| format!("connect lightwalletd at {lwd_url}"))?;
+        lwd.send_transaction(&run_resp.raw_tx)
+            .await
+            .context("lightwalletd SendTransaction")?;
+        // lwd's SendTransaction surfaces an error code but no txid in
+        // the response shape we wrap; compute the txid client-side
+        // from the raw bytes for the log line.
+        let parsed = zcash_primitives::transaction::Transaction::read(
+            &run_resp.raw_tx[..],
+            zcash_protocol::consensus::BranchId::Nu6,
+        )
+        .map_err(|e| anyhow!("re-parse signed tx for txid: {e}"))?;
+        let broadcast_txid = hex::encode(parsed.txid().as_ref());
+        ui::ok(&format!(
+            "broadcast txid {} (via lightwalletd)",
+            ui::green(&broadcast_txid)
+        ));
         return Ok(());
     }
     let raw_hex = hex::encode(&run_resp.raw_tx);

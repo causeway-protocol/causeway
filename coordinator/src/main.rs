@@ -121,21 +121,23 @@ async fn main() -> Result<()> {
                 output_params = %output,
                 "loading sapling runtime"
             );
+            let lwd_url = std::env::var("CAUSEWAY_LIGHTWALLETD_URL").unwrap_or_else(|_| "http://lightwalletd:9067".into());
             match causeway_coordinator::sapling::state::SaplingRuntimeState::load_from_disk(
                 std::path::Path::new(&fvk),
                 &pkp_json,
                 std::path::Path::new(&spend),
                 std::path::Path::new(&output),
+                lwd_url.clone(),
             )
             .await
             {
                 Ok(state) => {
-                    let lwd_url = std::env::var("CAUSEWAY_LIGHTWALLETD_URL").unwrap_or_else(|_| "http://lightwalletd:9067".into());
                     let scanner_handle = state.scanner.clone();
+                    let scanner_lwd_url = lwd_url.clone();
                     tokio::spawn(async move {
                         if let Err(e) = causeway_coordinator::sapling::note_scanner::run_scanner_loop(
                             scanner_handle,
-                            lwd_url,
+                            scanner_lwd_url,
                         )
                         .await
                         {

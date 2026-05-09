@@ -77,6 +77,26 @@ impl LwdClient {
         Ok(stream)
     }
 
+    /// Fetch the serialized Sapling note-commitment tree state at
+    /// `height`. The returned hex string is the format produced by
+    /// `zcashd`'s `z_gettreestate`, decodable via
+    /// `zcash_primitives::merkle_tree::read_commitment_tree`.
+    /// Required to bootstrap a scanner that starts mid-chain — without
+    /// it, our local merkle tree begins empty and its root never
+    /// matches the network's anchor, so spends are rejected with
+    /// "missing inputs".
+    pub async fn get_sapling_tree_state(
+        &mut self,
+        height: u64,
+    ) -> Result<String> {
+        let resp = self
+            .inner
+            .get_tree_state(BlockId { height, hash: vec![] })
+            .await
+            .with_context(|| format!("get_tree_state at height {height}"))?;
+        Ok(resp.into_inner().sapling_tree)
+    }
+
     pub async fn send_transaction(&mut self, raw_tx: Vec<u8>) -> Result<i32> {
         let resp = self
             .inner
