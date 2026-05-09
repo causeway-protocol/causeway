@@ -16,7 +16,7 @@ use incrementalmerkletree::{
     frontier::CommitmentTree as FrontierTree, witness::IncrementalWitness, Position,
 };
 use sapling_crypto::{
-    keys::{PreparedIncomingViewingKey, SaplingIvk},
+    keys::{NullifierDerivingKey, PreparedIncomingViewingKey, SaplingIvk},
     note_encryption::{try_sapling_compact_note_decryption, CompactOutputDescription, Zip212Enforcement},
     Anchor, Node, Note,
 };
@@ -67,13 +67,19 @@ impl ScannerState {
 pub struct SaplingScannerHandle {
     pub state: Arc<RwLock<ScannerState>>,
     pub ivk: SaplingIvk,
+    /// NullifierDerivingKey needed to compute our notes' nullifiers
+    /// at scan time so we can match against on-chain `CompactSaplingSpend.nf`
+    /// and flip `spent_at_height`. The vault FVK provides this; it
+    /// never leaves the coordinator process.
+    pub nk: NullifierDerivingKey,
 }
 
 impl SaplingScannerHandle {
-    pub fn new(ivk: SaplingIvk) -> Self {
+    pub fn new(ivk: SaplingIvk, nk: NullifierDerivingKey) -> Self {
         Self {
             state: Arc::new(RwLock::new(ScannerState::new())),
             ivk,
+            nk,
         }
     }
 
@@ -230,12 +236,19 @@ async fn ingest_block(
         // Process spends — flag any of our notes whose nullifier is in this tx.
         for spend in &tx.spends {
             if spend.nf.len() == 32 {
+                let mut spend_nf = [0u8; 32];
+                spend_nf.copy_from_slice(&spend.nf);
                 for n in s.notes.iter_mut() {
                     if n.spent_at_height.is_none() {
-                        // We don't have nullifier on hand without nk; leave as TODO.
-                        // For v0.1 we trust that the coordinator's own spends mark
-                        // notes as spent locally before broadcast.
-                        let _ = (spend, n);
+                        let our_nf = n.note.nf(&handle.nk, u64::from(n.position)).0;
+                        if our_nf == spend_nf {
+                            n.spent_at_height = Some(height);
+                            tracing::info!(
+                                height,
+                                position = u64::from(n.position),
+                                "scanner: vault note marked spent (nullifier match)"
+                            );
+                        }
                     }
                 }
             }

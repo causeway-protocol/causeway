@@ -78,12 +78,15 @@ async fn live_grpc_round_produces_valid_sapling_spend_auth_sig() {
         )
     };
 
-    let message = b"causeway: live grpc sapling round";
-    // Round_id IS the message in v0.1's wire shape — matches what
-    // the operator's submit_reddsa_round2 reconstructs as the
-    // SigningPackage message.
+    // round_id is the operator-side session key only; the actual
+    // signing message is `sighash_to_sign`. They are deliberately
+    // DIFFERENT bytes in this test to guard against the regression
+    // where the operator signed round_id and the coordinator-side
+    // aggregate happened to also use round_id as the message.
     let mut round_id_arr = [0u8; 32];
-    round_id_arr[..message.len().min(32)].copy_from_slice(&message[..message.len().min(32)]);
+    round_id_arr.copy_from_slice(b"causeway: sapling round-id  v01 ");
+    let mut sighash_arr = [0u8; 32];
+    sighash_arr.copy_from_slice(b"causeway: sapling sighash    v01");
 
     // Round 1 fan-out.
     let mut commitments_wire: Vec<(sapling::Identifier, Vec<u8>)> = Vec::new();
@@ -102,7 +105,7 @@ async fn live_grpc_round_produces_valid_sapling_spend_auth_sig() {
                 attempt_index: 0,
                 signing_request_pda: vec![0u8; 32],
                 participating_operators_bitmask: 0b1_1111,
-                sighash_to_sign: round_id_arr.to_vec(),
+                sighash_to_sign: sighash_arr.to_vec(),
                 randomizer_bytes: randomizer_bytes.to_vec(),
             })
             .await
@@ -150,7 +153,9 @@ async fn live_grpc_round_produces_valid_sapling_spend_auth_sig() {
     for (id, bytes) in commitments_wire.iter() {
         commitments_map.insert(*id, decode_sapling_commitment(bytes).expect("decode"));
     }
-    let signing_package = frost_jub::SigningPackage::new(commitments_map, &round_id_arr);
+    // Aggregate against the actual SIGHASH (not round_id) — this is
+    // what FROST signed; round_id is just the session key.
+    let signing_package = frost_jub::SigningPackage::new(commitments_map, &sighash_arr);
 
     let group_signature = sapling::aggregate(
         &signing_package,
@@ -167,6 +172,6 @@ async fn live_grpc_round_produces_valid_sapling_spend_auth_sig() {
         .as_slice()
         .try_into()
         .unwrap();
-    sapling::verify_as_sapling_spend_auth(rk_bytes, sig_bytes, &round_id_arr)
+    sapling::verify_as_sapling_spend_auth(rk_bytes, sig_bytes, &sighash_arr)
         .expect("aggregated signature must verify as Sapling spend-auth");
 }

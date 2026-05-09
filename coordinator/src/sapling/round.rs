@@ -131,9 +131,15 @@ pub async fn run_sapling_round(inputs: SaplingRoundInputs<'_>) -> Result<Sapling
     for (id, bytes, _) in commitment_wire.iter() {
         commitments_map.insert(*id, decode_sapling_commitment(bytes).map_err(|e| anyhow!("{e}"))?);
     }
+    // FROST signs the bundle's `sighash_to_sign` (ZIP-244 shielded
+    // sighash) as the message. NOT round_id — round_id is just an
+    // operator-side session key. Older code used round_id as the
+    // message and happened to work only because the direct flow set
+    // round_id = sighash; the two-phase flow uses the canonical
+    // round_id formula and surfaced the latent bug.
     let signing_package = causeway_reddsa::wire_codec::build_sapling_signing_package(
         commitments_map,
-        &inputs.round_id,
+        &inputs.sighash_to_sign,
     );
 
     let group_signature = sapling::aggregate(

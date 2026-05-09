@@ -14,6 +14,7 @@ pub mod lwd_subscribe;
 pub mod note_scanner;
 pub mod prover;
 pub mod round;
+pub mod session;
 pub mod state;
 pub mod round_inputs;
 pub mod sighash;

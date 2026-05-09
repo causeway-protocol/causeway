@@ -87,10 +87,34 @@ pub fn validate_init_params(
         all_pairwise_distinct(operator_set),
         CausewayError::OperatorPubkeyDuplicate
     );
-    require!(
-        is_valid_compressed_secp256k1(threshold_pubkey),
-        CausewayError::InvalidThresholdPubkey
-    );
+    match asset {
+        AssetId::Btc | AssetId::Eth | AssetId::ZecT => {
+            // Transparent assets use compressed secp256k1 (33 bytes,
+            // tag 0x02/0x03, x < p).
+            require!(
+                is_valid_compressed_secp256k1(threshold_pubkey),
+                CausewayError::InvalidThresholdPubkey
+            );
+        }
+        AssetId::Sapling | AssetId::Orchard => {
+            // FROST-RedJubjub (Sapling) and FROST-RedPallas (Orchard)
+            // group public keys are 32-byte Jubjub/Pallas points. The
+            // on-chain Vault buffer is 33 bytes for layout uniformity
+            // with the transparent assets; the leading byte is a
+            // protocol-reserved tag we pin to 0x00 so future variants
+            // can multiplex if needed. Bytes [1..33] are the FROST
+            // group public key serialization. The on-chain program
+            // never interprets these bytes — they're hashed into the
+            // round_id and stored in the SigningRequest. Subgroup
+            // membership is enforced off-chain by the dealer ceremony
+            // and is re-checked by every operator when they load
+            // their share file.
+            require!(
+                threshold_pubkey[0] == 0x00,
+                CausewayError::InvalidThresholdPubkey
+            );
+        }
+    }
     if asset == AssetId::Btc {
         require!(
             derivation_mode == DerivationMode::PathAStateless,

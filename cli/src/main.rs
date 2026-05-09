@@ -188,6 +188,18 @@ enum Cmd {
         #[arg(long, default_value = "./bootstrap")]
         bootstrap_dir: std::path::PathBuf,
     },
+    /// Submit `initialize_vault` for a Sapling vault (asset=Sapling).
+    /// Reads `bootstrap/roster.json` for the operator identity set and
+    /// `bootstrap/sapling-public-key-package.hex` for the FROST-RedJubjub
+    /// group public key.
+    InitVaultSapling {
+        #[arg(long, default_value_t = 1)]
+        epoch: u32,
+        #[arg(long, default_value = "./bootstrap/payer.json")]
+        payer: std::path::PathBuf,
+        #[arg(long, default_value = "./bootstrap")]
+        bootstrap_dir: std::path::PathBuf,
+    },
     /// Read the on-chain SigningRequest, decode `EcdsaRecoverable65`,
     /// attach to the unsigned EIP-1559 tx from `eth-pending/`, and
     /// broadcast via anvil/Sepolia.
@@ -359,6 +371,50 @@ enum Cmd {
         amount_zat: u64,
         #[arg(long, default_value_t = 15_000)]
         fee_zat: u64,
+    },
+    /// Sapling shielded spend with full Solana audit trail. Phase 1
+    /// of the three-phase flow: coordinator prepares the PCZT,
+    /// returns the sighash + session_id; CLI submits
+    /// `tenant_demo::initiate_sapling_send(sighash)` on-chain and
+    /// persists the pending state to disk for `complete-sapling-send-onchain`.
+    InitiateSaplingSendOnchain {
+        #[arg(long)]
+        user_keypair: std::path::PathBuf,
+        #[arg(long, default_value = "./bootstrap/payer.json")]
+        fee_payer: std::path::PathBuf,
+        #[arg(long, default_value = "http://localhost:50090")]
+        coordinator: String,
+        #[arg(long)]
+        to: String,
+        #[arg(long)]
+        amount_zat: u64,
+        #[arg(long, default_value_t = 15_000)]
+        fee_zat: u64,
+        #[arg(long, default_value_t = 4500)]
+        deadline_slots: u64,
+        #[arg(long, default_value = "./bootstrap")]
+        bootstrap_dir: std::path::PathBuf,
+    },
+    /// Sapling shielded spend with full Solana audit trail. Phase 2-4:
+    /// loads pending state for `--request-id`, calls coordinator's
+    /// RunSaplingSigningRound (FROST + apply signatures + freeze),
+    /// submits `causeway::complete_signing` on-chain, then broadcasts
+    /// the raw v5 tx via zcashd `sendrawtransaction`.
+    CompleteSaplingSendOnchain {
+        #[arg(long)]
+        request_id: String,
+        #[arg(long, default_value = "./bootstrap/payer.json")]
+        fee_payer: std::path::PathBuf,
+        #[arg(long, default_value = "http://localhost:50090")]
+        coordinator: String,
+        #[arg(long, default_value = "http://causeway:causeway_dev@localhost:18232")]
+        zcashd_rpc_url: String,
+        #[arg(long, default_value_t = 0b001_1111u8)]
+        bitmask: u8,
+        #[arg(long, default_value = "./bootstrap")]
+        bootstrap_dir: std::path::PathBuf,
+        #[arg(long, default_value_t = true)]
+        broadcast: bool,
     },
     /// Print the per-user BTC vault address. Each user gets a distinct
     /// address keyed on their Solana pubkey via the Causeway tenant
@@ -592,6 +648,17 @@ async fn main() -> Result<()> {
             commands::init_vault_zec::run(&rpc, &cfg.solana_rpc_url, &payer, &bootstrap_dir, epoch)
                 .await?;
         }
+        Cmd::InitVaultSapling { epoch, payer, bootstrap_dir } => {
+            let rpc = solana_rpc::SolanaRpc::new(&cfg.solana_rpc_url);
+            commands::init_vault_sapling::run(
+                &rpc,
+                &cfg.solana_rpc_url,
+                &payer,
+                &bootstrap_dir,
+                epoch,
+            )
+            .await?;
+        }
         Cmd::BroadcastEth {
             request_id,
             user_pubkey,
@@ -794,6 +861,50 @@ async fn main() -> Result<()> {
                 &to,
                 amount_zat,
                 fee_zat,
+            )
+            .await?;
+        }
+        Cmd::InitiateSaplingSendOnchain {
+            user_keypair,
+            fee_payer,
+            coordinator,
+            to,
+            amount_zat,
+            fee_zat,
+            deadline_slots,
+            bootstrap_dir,
+        } => {
+            commands::initiate_sapling_send_onchain::run(
+                &bootstrap_dir,
+                &coordinator,
+                &cfg.solana_rpc_url,
+                &user_keypair,
+                &fee_payer,
+                &to,
+                amount_zat,
+                fee_zat,
+                deadline_slots,
+            )
+            .await?;
+        }
+        Cmd::CompleteSaplingSendOnchain {
+            request_id,
+            fee_payer,
+            coordinator,
+            zcashd_rpc_url,
+            bitmask,
+            bootstrap_dir,
+            broadcast,
+        } => {
+            commands::complete_sapling_send_onchain::run(
+                &bootstrap_dir,
+                &coordinator,
+                &cfg.solana_rpc_url,
+                &zcashd_rpc_url,
+                &fee_payer,
+                &request_id,
+                bitmask,
+                broadcast,
             )
             .await?;
         }

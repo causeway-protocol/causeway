@@ -16,7 +16,7 @@ use frost_rerandomized::frost_core::{
     VerifyingKey,
 };
 use sapling_crypto::{
-    keys::{FullViewingKey, NullifierDerivingKey, OutgoingViewingKey, SpendValidatingKey, ViewingKey},
+    keys::{FullViewingKey, OutgoingViewingKey, SpendValidatingKey, ViewingKey},
     Diversifier, PaymentAddress,
 };
 use serde::Deserialize;
@@ -126,7 +126,7 @@ impl SaplingRuntimeState {
         let prover =
             Arc::new(SaplingProverHost::load_from_paths(spend_params, output_params).await?);
 
-        let scanner = SaplingScannerHandle::new(vault_fvk.vk.ivk());
+        let scanner = SaplingScannerHandle::new(vault_fvk.vk.ivk(), vault_fvk.vk.nk);
 
         Ok(Self {
             vault_fvk,
@@ -161,8 +161,3 @@ fn jubjub_scalar_from_bytes(bytes: &[u8; 32]) -> Option<jubjub::Scalar> {
     }
 }
 
-/// Suppress unused warning for `NullifierDerivingKey` import — keeping
-/// the import explicit so future spend-side nullifier handling has the
-/// type already in scope.
-#[allow(dead_code)]
-fn _touch_nk(_n: NullifierDerivingKey) {}

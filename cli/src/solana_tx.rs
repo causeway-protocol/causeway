@@ -351,6 +351,61 @@ pub fn build_initiate_zec_send_ix(
     }
 }
 
+#[derive(Debug, Clone, BorshSerialize)]
+pub struct InitiateSaplingSendArgs {
+    pub request_id: [u8; 32],
+    pub derivation_path_hash: [u8; 32],
+    pub derivation_path: Vec<Vec<u8>>,
+    /// 32-byte ZIP-244 v5 shielded sighash from the coordinator's
+    /// PrepareSaplingSpend phase.
+    pub sighash_to_sign: [u8; 32],
+    pub deadline_slot: u64,
+}
+
+/// Build the tenant-demo `initiate_sapling_send` instruction. Same
+/// account layout as the other initiate_* verbs but with
+/// asset_byte=0x03 (Sapling) feeding the tenant_authority PDA
+/// derivation, so the on-chain SigningRequest is asset-tagged
+/// Sapling.
+pub fn build_initiate_sapling_send_ix(
+    causeway_program_id: &Pubkey,
+    tenant_program_id: &Pubkey,
+    user: &Pubkey,
+    vault: &Pubkey,
+    args: &InitiateSaplingSendArgs,
+) -> Instruction {
+    let (tenant_authority, _) = find_tenant_authority(
+        tenant_program_id,
+        /* AssetId::Sapling */ 3,
+        &args.derivation_path_hash,
+    );
+    let (signing_request, _) = find_signing_request(
+        causeway_program_id,
+        vault,
+        &tenant_authority,
+        &args.derivation_path_hash,
+        &args.request_id,
+    );
+    let (tenant_request, _) = find_tenant_request(tenant_program_id, user, &args.request_id);
+    let mut data = Vec::new();
+    data.extend_from_slice(&anchor_ix_discriminator("initiate_sapling_send"));
+    args.serialize(&mut data).expect("borsh serialize");
+    Instruction {
+        program_id: *tenant_program_id,
+        accounts: vec![
+            AccountMeta::new(tenant_request, false),
+            AccountMeta::new(signing_request, false),
+            AccountMeta::new_readonly(*vault, false),
+            AccountMeta::new_readonly(*tenant_program_id, false),
+            AccountMeta::new_readonly(tenant_authority, false),
+            AccountMeta::new(*user, true),
+            AccountMeta::new_readonly(*causeway_program_id, false),
+            AccountMeta::new_readonly(system_program::id(), false),
+        ],
+        data,
+    }
+}
+
 /// Solana built-in secp256k1_program (ECDSA verify) — id encoded as
 /// the bs58 string in `solana_sdk::secp256k1_program::ID`.
 pub fn secp256k1_program_id() -> Pubkey {
@@ -597,6 +652,10 @@ pub enum SignatureFormatBorsh {
     EcdsaDer = 1,
     /// 65-byte recoverable ECDSA `r || s || v` (ETH).
     EcdsaRecoverable65 = 2,
+    /// 64-byte FROST-RedJubjub spend-auth (Sapling).
+    RedJubjub64 = 3,
+    /// 64-byte FROST-RedPallas spend-auth (Orchard).
+    RedPallas64 = 4,
 }
 
 #[derive(Debug, Clone, BorshSerialize)]

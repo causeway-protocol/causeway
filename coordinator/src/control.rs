@@ -24,10 +24,18 @@ use proto::{
 
 use crate::ecdsa_orchestrator::{self, EcdsaOrchestratorInputs};
 use crate::ecdsa_recovery::compute_recovery_byte;
+use crate::sapling::session::{SaplingSession, SessionCache, SessionId};
+use crate::sapling::spend::{
+    build_threshold_signed_sapling_spend, prepare_sapling_spend, run_signing_round_for_session,
+    PrepareSpendInputs, SessionRunInputs, ShieldedSpendInputs,
+};
 use crate::sapling::state::SaplingRuntimeState;
-use crate::sapling::spend::{build_threshold_signed_sapling_spend, ShieldedSpendInputs};
 
-use proto::{BuildAndSignSaplingSpendRequest, BuildAndSignSaplingSpendResponse};
+use proto::{
+    BuildAndSignSaplingSpendRequest, BuildAndSignSaplingSpendResponse,
+    PrepareSaplingSpendRequest, PrepareSaplingSpendResponse,
+    RunSaplingSigningRoundRequest, RunSaplingSigningRoundResponse,
+};
 
 /// Per-process state for the control plane.
 pub struct ControlService {
@@ -52,6 +60,11 @@ pub struct ControlService {
     /// scanner + prover. Optional — coordinator boots fine without
     /// shielded support if the bootstrap files aren't present.
     pub sapling: Option<Arc<SaplingRuntimeState>>,
+    /// In-memory cache of prepared Sapling spend sessions (the
+    /// two-phase `PrepareSaplingSpend` → on-chain initiate →
+    /// `RunSaplingSigningRound` flow). Stays Default-empty when
+    /// `sapling` is None.
+    pub sapling_sessions: SessionCache,
 }
 
 impl ControlService {
@@ -70,6 +83,7 @@ impl ControlService {
             eth_vault_pubkey,
             zec_vault_pubkey,
             sapling,
+            sapling_sessions: SessionCache::new(),
         }
     }
 
@@ -371,6 +385,316 @@ impl CoordinatorControl for ControlService {
             txid,
             error_message: String::new(),
         }))
+    }
+
+    async fn prepare_sapling_spend(
+        &self,
+        request: Request<PrepareSaplingSpendRequest>,
+    ) -> Result<Response<PrepareSaplingSpendResponse>, Status> {
+        let req = request.into_inner();
+        let sapling = self
+            .sapling
+            .as_ref()
+            .ok_or_else(|| {
+                Status::failed_precondition("sapling runtime not initialised on this coordinator")
+            })?
+            .clone();
+        let vault = arr32(&req.vault, "vault")?;
+        let path_hash = arr32(&req.derivation_path_hash, "derivation_path_hash")?;
+        if req.recipient_payment_address_raw.len() != 43 {
+            return Err(Status::invalid_argument(
+                "recipient_payment_address_raw must be 43 bytes",
+            ));
+        }
+        let mut recipient_raw = [0u8; 43];
+        recipient_raw.copy_from_slice(&req.recipient_payment_address_raw);
+        let recipient = sapling_crypto::PaymentAddress::from_bytes(&recipient_raw)
+            .ok_or_else(|| {
+                Status::invalid_argument(
+                    "recipient_payment_address_raw rejected by sapling-crypto",
+                )
+            })?;
+
+        let needed = req
+            .amount_zat
+            .checked_add(req.fee_zat)
+            .ok_or_else(|| Status::invalid_argument("amount + fee overflow"))?;
+        let pick = sapling
+            .scanner
+            .pick_note_for_spend(needed)
+            .await
+            .ok_or_else(|| {
+                Status::failed_precondition(format!(
+                    "no unspent note ≥ {} zat available",
+                    needed
+                ))
+            })?;
+        let (note, _position, merkle_path, anchor_height, anchor_root) = pick;
+        let anchor = sapling_crypto::Anchor::from_bytes(anchor_root)
+            .into_option()
+            .ok_or_else(|| Status::internal("anchor root not a valid bls12_381 scalar"))?;
+
+        let inputs = PrepareSpendInputs {
+            vault_fvk: sapling.vault_fvk.clone(),
+            vault_payment_address: sapling.vault_payment_address.clone(),
+            note,
+            merkle_path,
+            anchor,
+            recipient,
+            amount_zat: req.amount_zat,
+            fee_zat: req.fee_zat,
+            nsk_bytes: sapling.nsk_bytes,
+            anchor_height: anchor_height as u32,
+            branch_id: zcash_protocol::consensus::BranchId::Nu6,
+            vault_pda: vault,
+            derivation_path_hash: path_hash,
+        };
+        let session = match prepare_sapling_spend(sapling.prover.clone(), inputs).await {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::warn!(error = %e, "sapling prepare failed");
+                return Ok(Response::new(PrepareSaplingSpendResponse {
+                    success: false,
+                    sighash_to_sign: Vec::new(),
+                    session_id: Vec::new(),
+                    anchor_height: 0,
+                    error_message: format!("{e:#}"),
+                }));
+            }
+        };
+        let sighash = session.sighash_bytes;
+        let anchor_height_out = session.anchor_height;
+        let mut rng = rand::rngs::OsRng;
+        let id = self.sapling_sessions.insert(&mut rng, session).await;
+        Ok(Response::new(PrepareSaplingSpendResponse {
+            success: true,
+            sighash_to_sign: sighash.to_vec(),
+            session_id: id.0.to_vec(),
+            anchor_height: anchor_height_out,
+            error_message: String::new(),
+        }))
+    }
+
+    async fn run_sapling_signing_round(
+        &self,
+        request: Request<RunSaplingSigningRoundRequest>,
+    ) -> Result<Response<RunSaplingSigningRoundResponse>, Status> {
+        let req = request.into_inner();
+        let sapling = self
+            .sapling
+            .as_ref()
+            .ok_or_else(|| {
+                Status::failed_precondition("sapling runtime not initialised on this coordinator")
+            })?
+            .clone();
+        if req.session_id.len() != 16 {
+            return Err(Status::invalid_argument("session_id must be 16 bytes"));
+        }
+        let mut sid_bytes = [0u8; 16];
+        sid_bytes.copy_from_slice(&req.session_id);
+        let session_id = SessionId(sid_bytes);
+        let signing_request_pda = arr32(&req.signing_request_pda, "signing_request_pda")?;
+        let vault = arr32(&req.vault, "vault")?;
+        let path_hash = arr32(&req.derivation_path_hash, "derivation_path_hash")?;
+
+        let session: SaplingSession = self
+            .sapling_sessions
+            .take(session_id)
+            .await
+            .ok_or_else(|| Status::failed_precondition("session_id unknown or expired"))?;
+        if session.vault != vault {
+            return Err(Status::failed_precondition(
+                "vault does not match prepared session",
+            ));
+        }
+        if session.derivation_path_hash != path_hash {
+            return Err(Status::failed_precondition(
+                "derivation_path_hash does not match prepared session",
+            ));
+        }
+
+        let bitmask = req.participating_bitmask as u8;
+        let participating = bitmask_to_bools(bitmask);
+        let attempt_index = req.attempt_index as u8;
+        let sighash_bytes = session.sighash_bytes;
+        // Canonical round_id per spec — also used as the operator-side
+        // FROST session key. The on-chain `complete_signing` validates
+        // this exact tuple, so the round-id formula MUST match
+        // `causeway::derivation_path::compute_round_id`.
+        let round_id = crate::dispatch::compute_round_id(
+            &signing_request_pda,
+            attempt_index,
+            &participating,
+            &sighash_bytes,
+            &path_hash,
+        );
+
+        let run_inputs = SessionRunInputs {
+            session,
+            round_id,
+            pubkey_package: &sapling.pubkey_package,
+            operator_endpoints: &self.operator_endpoints,
+            participating_bitmask: bitmask,
+        };
+        let out = match run_signing_round_for_session(run_inputs).await {
+            Ok(o) => o,
+            Err(e) => {
+                tracing::warn!(error = %e, "sapling FROST round failed");
+                return Ok(Response::new(RunSaplingSigningRoundResponse {
+                    success: false,
+                    round_id: round_id.to_vec(),
+                    final_signature: Vec::new(),
+                    attestations: Vec::new(),
+                    raw_tx: Vec::new(),
+                    txid: Vec::new(),
+                    error_message: format!("{e:#}"),
+                }));
+            }
+        };
+
+        // I4 attestation phase — every participating operator signs
+        // the canonical complete_signing payload binding the *real*
+        // 64-byte aggregated signature blob. Reuses the BTC
+        // `OperatorSigning.SignAttestation` RPC since the payload
+        // shape is asset-agnostic.
+        let attestations = match self
+            .collect_sapling_attestations(
+                &signing_request_pda,
+                &vault,
+                &path_hash,
+                attempt_index,
+                bitmask,
+                &round_id,
+                &sighash_bytes,
+                &out.final_signature,
+                &participating,
+            )
+            .await
+        {
+            Ok(a) => a,
+            Err(e) => {
+                tracing::warn!(error = %e, "sapling attestation phase failed");
+                return Ok(Response::new(RunSaplingSigningRoundResponse {
+                    success: false,
+                    round_id: round_id.to_vec(),
+                    final_signature: out.final_signature.to_vec(),
+                    attestations: Vec::new(),
+                    raw_tx: out.raw_tx.clone(),
+                    txid: Vec::new(),
+                    error_message: format!("attestation: {e:#}"),
+                }));
+            }
+        };
+
+        let txid = match zcash_primitives::transaction::Transaction::read(
+            &out.raw_tx[..],
+            zcash_protocol::consensus::BranchId::Nu6,
+        ) {
+            Ok(tx) => tx.txid().as_ref().to_vec(),
+            Err(e) => {
+                tracing::warn!(error = %e, "could not re-parse signed tx for txid");
+                Vec::new()
+            }
+        };
+
+        Ok(Response::new(RunSaplingSigningRoundResponse {
+            success: true,
+            round_id: round_id.to_vec(),
+            final_signature: out.final_signature.to_vec(),
+            attestations,
+            raw_tx: out.raw_tx,
+            txid,
+            error_message: String::new(),
+        }))
+    }
+}
+
+impl ControlService {
+    /// Drive the post-aggregation I4 attestation phase across the 5
+    /// participating operators. Reuses the BTC `OperatorSigning.SignAttestation`
+    /// RPC — its payload shape is asset-agnostic, so the same Ed25519
+    /// identity key the operator uses for transparent attestations
+    /// signs the shielded payload bytes.
+    #[allow(clippy::too_many_arguments)]
+    async fn collect_sapling_attestations(
+        &self,
+        signing_request_pda: &[u8; 32],
+        vault: &[u8; 32],
+        derivation_path_hash: &[u8; 32],
+        attempt_index: u8,
+        participating_bitmask: u8,
+        round_id: &[u8; 32],
+        sighash_to_sign: &[u8; 32],
+        final_signature: &[u8; 64],
+        participating: &[bool; 7],
+    ) -> Result<Vec<OperatorAttestation>, anyhow::Error> {
+        use anyhow::{anyhow, Context};
+        use crate::dispatch::proto;
+        use proto::operator_signing_client::OperatorSigningClient;
+        use proto::{RoundId as BtcRoundId, SignAttestationRequest as BtcSignAttestationRequest};
+        use tonic::transport::Channel;
+
+        let mut signature_blob = [0u8; 80];
+        signature_blob[..64].copy_from_slice(final_signature);
+        let mut attestations = Vec::new();
+        for (slot, endpoint) in self.operator_endpoints.iter().enumerate() {
+            if !participating[slot] {
+                continue;
+            }
+            let url = if endpoint.starts_with("http") {
+                endpoint.clone()
+            } else {
+                format!("http://{endpoint}")
+            };
+            let channel = Channel::from_shared(url.clone())
+                .with_context(|| format!("invalid uri operator {slot}: {url}"))?
+                .connect()
+                .await
+                .with_context(|| format!("connect operator {slot} ({url})"))?;
+            let mut client = OperatorSigningClient::new(channel);
+            let resp = client
+                .sign_attestation(BtcSignAttestationRequest {
+                    round_id: Some(BtcRoundId {
+                        bytes: round_id.to_vec(),
+                    }),
+                    signing_request_pda: signing_request_pda.to_vec(),
+                    vault: vault.to_vec(),
+                    tenant: self.tenant_program_id.to_vec(),
+                    derivation_path_hash: derivation_path_hash.to_vec(),
+                    sighash_kind: 5, // SaplingSpendAuth = 5 (state/types.rs)
+                    sighash_to_sign: sighash_to_sign.to_vec(),
+                    // RedJubjub64 = 3 on-chain; matches the
+                    // signature_format byte in I4 payload.
+                    signature_format: 3,
+                    attempt_index: attempt_index as u32,
+                    participating_bitmask: participating_bitmask as u32,
+                    is_rotation_drain: false,
+                    destination_address_hash: vec![0u8; 32],
+                    signature_blob: signature_blob.to_vec(),
+                    signature_len: 64,
+                })
+                .await
+                .with_context(|| format!("sign_attestation operator {slot}"))?
+                .into_inner();
+            if !resp.accepted {
+                return Err(anyhow!(
+                    "operator {slot} rejected sign_attestation: {}",
+                    resp.error_message
+                ));
+            }
+            if resp.attestation_signature.len() != 64 {
+                return Err(anyhow!(
+                    "operator {slot} attestation_signature wrong length: {}",
+                    resp.attestation_signature.len()
+                ));
+            }
+            attestations.push(OperatorAttestation {
+                participant_index: resp.participant_index,
+                ed25519_signature: resp.attestation_signature,
+                identity_pubkey: resp.operator_identity_pubkey,
+            });
+        }
+        Ok(attestations)
     }
 }
 

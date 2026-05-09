@@ -27,6 +27,10 @@ use crate::sapling::handler::SaplingHandler;
 /// transcript-DB row keyed by `(round_id, vault_id)`. v0.1 in-memory.
 pub struct ReddsaRoundState {
     pub randomizers: BTreeMap<[u8; 32], [u8; 32]>,
+    /// Sighash the operator commits to in round 1 and signs in round
+    /// 2. Stored alongside the randomizer because round_id is only an
+    /// operator-side session label — it is NOT what FROST signs.
+    pub sighashes: BTreeMap<[u8; 32], [u8; 32]>,
 }
 
 pub struct ReddsaSigningService {
@@ -40,6 +44,7 @@ impl ReddsaSigningService {
             sapling_handler,
             round_state: Arc::new(Mutex::new(ReddsaRoundState {
                 randomizers: BTreeMap::new(),
+                sighashes: BTreeMap::new(),
             })),
         }
     }
@@ -77,9 +82,18 @@ impl ReddsaSigning for ReddsaSigningService {
         let mut randomizer_arr = [0u8; 32];
         randomizer_arr.copy_from_slice(&req.randomizer_bytes);
 
+        if req.sighash_to_sign.len() != 32 {
+            return Err(Status::invalid_argument(
+                "sighash_to_sign must be 32 bytes",
+            ));
+        }
+        let mut sighash_arr = [0u8; 32];
+        sighash_arr.copy_from_slice(&req.sighash_to_sign);
+
         {
             let mut state = self.round_state.lock().await;
             state.randomizers.insert(round_id_arr, randomizer_arr);
+            state.sighashes.insert(round_id_arr, sighash_arr);
         }
 
         let commitment = {
@@ -133,18 +147,25 @@ impl ReddsaSigning for ReddsaSigningService {
             commitments.insert(id, commitment);
         }
 
-        let signing_package = causeway_reddsa::wire_codec::build_sapling_signing_package(
-            commitments,
-            &round_id_arr,
-        );
-
-        let randomizer_arr = {
+        let (randomizer_arr, sighash_arr) = {
             let state = self.round_state.lock().await;
-            *state
+            let randomizer = *state
                 .randomizers
                 .get(&round_id_arr)
-                .ok_or_else(|| Status::failed_precondition("no randomizer for round_id"))?
+                .ok_or_else(|| Status::failed_precondition("no randomizer for round_id"))?;
+            let sighash = *state
+                .sighashes
+                .get(&round_id_arr)
+                .ok_or_else(|| Status::failed_precondition("no sighash for round_id"))?;
+            (randomizer, sighash)
         };
+
+        // FROST signs `sighash` (the v5 shielded sighash committed in
+        // round 1). round_id is only a session key, not the message.
+        let signing_package = causeway_reddsa::wire_codec::build_sapling_signing_package(
+            commitments,
+            &sighash_arr,
+        );
 
         let pp = self.sapling_handler.pubkey_package().await;
         let randomizer = scalar_from_bytes(&randomizer_arr)

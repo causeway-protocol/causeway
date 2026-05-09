@@ -59,6 +59,14 @@ fn sighash_compatibility_table_covers_all_assets() {
         AssetId::ZecT,
         SighashKind::ZecTransparentZip244
     ));
+    assert!(is_sighash_compatible(
+        AssetId::Sapling,
+        SighashKind::SaplingSpendAuth
+    ));
+    assert!(is_sighash_compatible(
+        AssetId::Orchard,
+        SighashKind::OrchardSpendAuth
+    ));
     // Negatives — every cross-asset combo must reject.
     assert!(!is_sighash_compatible(AssetId::Btc, SighashKind::EthLegacy));
     assert!(!is_sighash_compatible(
@@ -70,6 +78,23 @@ fn sighash_compatibility_table_covers_all_assets() {
         SighashKind::BtcTaprootKeySpend
     ));
     assert!(!is_sighash_compatible(AssetId::ZecT, SighashKind::EthEip1559));
+    // Shielded assets reject transparent sighash kinds.
+    assert!(!is_sighash_compatible(
+        AssetId::Sapling,
+        SighashKind::ZecTransparentZip244
+    ));
+    assert!(!is_sighash_compatible(
+        AssetId::Sapling,
+        SighashKind::OrchardSpendAuth
+    ));
+    assert!(!is_sighash_compatible(
+        AssetId::Orchard,
+        SighashKind::SaplingSpendAuth
+    ));
+    assert!(!is_sighash_compatible(
+        AssetId::Btc,
+        SighashKind::SaplingSpendAuth
+    ));
 }
 
 #[test]

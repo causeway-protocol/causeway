@@ -51,9 +51,16 @@ async fn coordinator_drives_5_of_7_sapling_round_against_real_operators() {
         endpoints_arr[i] = e;
     }
 
+    // round_id and sighash are deliberately DISTINCT to guard against
+    // the regression where the operator signed round_id and the
+    // coordinator-side aggregate happened to also use round_id as the
+    // message — that combination silently passed FROST aggregate
+    // verification but `Spend::apply_signature` (which verifies
+    // against the v5 shielded sighash) rejected the signature.
     let mut round_id = [0u8; 32];
     round_id[0] = 0xC3;
-    let sighash = round_id; // v0.1: use round_id as message; matches operator's reconstruction
+    let mut sighash = [0u8; 32];
+    sighash[0] = 0xA1;
 
     // Pick a fresh α for this round; the test verifies the aggregated
     // sig under the rerandomized vk this α produces, so any uniform
@@ -73,6 +80,6 @@ async fn coordinator_drives_5_of_7_sapling_round_against_real_operators() {
     .await
     .expect("run_sapling_round");
 
-    sapling::verify_as_sapling_spend_auth(outcome.rk, outcome.signature, &round_id)
-        .expect("aggregated signature must verify under rk");
+    sapling::verify_as_sapling_spend_auth(outcome.rk, outcome.signature, &sighash)
+        .expect("aggregated signature must verify under rk against sighash");
 }

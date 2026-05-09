@@ -142,8 +142,106 @@ message BuildAndSignSaplingSpendResponse {
   string error_message = 5;
 }
 
+// --- On-chain audit-trail Sapling flow -----------------------------
+//
+// The direct BuildAndSignSaplingSpend RPC above is convenient but
+// skips the Solana SigningRequest PDA lifecycle. The two RPCs below
+// split the Sapling spend across the same three-phase flow BTC/ETH/
+// ZEC-T use:
+//
+//   1. PrepareSaplingSpend (coordinator-only): coordinator picks a
+//      note, builds the PCZT, runs Groth16, computes the ZIP-244
+//      sighash, caches `(PCZT, alpha, anchor)` keyed by a returned
+//      session_id, and returns the 32-byte sighash to the caller.
+//      No FROST round runs in this phase.
+//
+//   2. Caller submits Solana `tenant_demo::initiate_sapling_send`
+//      with that sighash. The on-chain SigningRequest PDA is the
+//      audit-trail anchor.
+//
+//   3. RunSaplingSigningRound (coordinator): caller passes the
+//      session_id + signing_request_pda. Coordinator runs FROST,
+//      applies signatures to the cached PCZT, freezes the tx, and
+//      returns the raw_tx + the operator I4 attestations the
+//      caller will need for the on-chain `complete_signing`.
+//
+//   4. Caller submits Solana `causeway::complete_signing` with the
+//      64-byte aggregated signature + attestations. The on-chain
+//      SigningRequest flips Pending → Completed.
+//
+//   5. Caller broadcasts the raw_tx via zcashd `sendrawtransaction`.
+
+message PrepareSaplingSpendRequest {
+  // 32-byte vault PDA — coordinator looks up the FVK + nsk for it.
+  bytes vault = 1;
+  // Recipient Sapling payment address (43 raw bytes — the bech32
+  // payload, not the bech32 string).
+  bytes recipient_payment_address_raw = 2;
+  uint64 amount_zat = 3;
+  uint64 fee_zat = 4;
+  // 32-byte derivation-path hash, used as a session-cache key
+  // component so two callers preparing for the same user/path
+  // don't collide.
+  bytes derivation_path_hash = 5;
+}
+
+message PrepareSaplingSpendResponse {
+  bool success = 1;
+  // 32-byte ZIP-244 shielded sighash. The caller commits to this on
+  // Solana via `initiate_sapling_send`.
+  bytes sighash_to_sign = 2;
+  // 16-byte opaque session id. Bound to (vault, recipient, amount,
+  // fee, derivation_path_hash); coordinator caches the prepared
+  // (PCZT, alpha, anchor) under this id with a TTL.
+  bytes session_id = 3;
+  // 32-byte commitment-tree anchor height the prepared spend is
+  // bound to. Surfaced so the caller can validate it's still within
+  // the consensus window before submitting on-chain.
+  uint32 anchor_height = 4;
+  string error_message = 5;
+}
+
+message RunSaplingSigningRoundRequest {
+  // 16-byte session id from PrepareSaplingSpend.
+  bytes session_id = 1;
+  // 32-byte SigningRequest PDA the caller just opened on Solana.
+  // Used as round_id seed and recorded against the I4 payload hash
+  // each operator signs.
+  bytes signing_request_pda = 2;
+  // 32-byte vault PDA. Must match the one passed to PrepareSaplingSpend.
+  bytes vault = 3;
+  // 32-byte derivation_path_hash. Must match prepare.
+  bytes derivation_path_hash = 4;
+  uint32 attempt_index = 5;
+  uint32 participating_bitmask = 6;
+}
+
+message RunSaplingSigningRoundResponse {
+  bool success = 1;
+  // 32-byte round id (canonical formula over the input tuple,
+  // matches on-chain `complete_signing` validation).
+  bytes round_id = 2;
+  // 64-byte aggregated FROST-RedJubjub spend-auth signature. The
+  // caller passes this to on-chain `complete_signing` as the
+  // `signature_blob`.
+  bytes final_signature = 3;
+  // Per-operator Ed25519 attestations over the I4 payload hash. The
+  // caller forwards these to `complete_signing`.
+  repeated OperatorAttestation attestations = 4;
+  // Broadcast-ready v5 transaction bytes. Returned alongside the
+  // signature so callers can submit `complete_signing` and broadcast
+  // in parallel — the on-chain receipt and the chain inclusion are
+  // independent.
+  bytes raw_tx = 5;
+  // 32-byte transaction id.
+  bytes txid = 6;
+  string error_message = 7;
+}
+
 service CoordinatorControl {
   rpc RunSigningRound(RunSigningRoundRequest) returns (RunSigningRoundResponse);
   rpc RunEcdsaSigningRound(RunEcdsaSigningRoundRequest) returns (RunEcdsaSigningRoundResponse);
   rpc BuildAndSignSaplingSpend(BuildAndSignSaplingSpendRequest) returns (BuildAndSignSaplingSpendResponse);
+  rpc PrepareSaplingSpend(PrepareSaplingSpendRequest) returns (PrepareSaplingSpendResponse);
+  rpc RunSaplingSigningRound(RunSaplingSigningRoundRequest) returns (RunSaplingSigningRoundResponse);
 }

@@ -32,6 +32,8 @@ pub const SIGHASH_COMPAT_TABLE: &[(AssetId, SighashKind)] = &[
     (AssetId::Eth, SighashKind::EthLegacy),
     (AssetId::Eth, SighashKind::EthEip1559),
     (AssetId::ZecT, SighashKind::ZecTransparentZip244),
+    (AssetId::Sapling, SighashKind::SaplingSpendAuth),
+    (AssetId::Orchard, SighashKind::OrchardSpendAuth),
 ];
 
 pub fn is_sighash_compatible(asset: AssetId, kind: SighashKind) -> bool {
