@@ -35,7 +35,10 @@ use proto::{
     BroadcastSaplingTxRequest, BroadcastSaplingTxResponse,
     BuildAndSignSaplingSpendRequest, BuildAndSignSaplingSpendResponse,
     GetSaplingVaultAddressRequest, GetSaplingVaultAddressResponse,
+    GetUserSaplingAddressRequest, GetUserSaplingAddressResponse,
+    GetUserSaplingBalanceRequest, GetUserSaplingBalanceResponse,
     PrepareSaplingSpendRequest, PrepareSaplingSpendResponse,
+    PrepareUserSaplingSpendRequest,
     RunSaplingSigningRoundRequest, RunSaplingSigningRoundResponse,
 };
 
@@ -709,6 +712,206 @@ impl CoordinatorControl for ControlService {
                 error_message: format!("lwd send_transaction: {e:#}"),
             })),
         }
+    }
+
+    async fn get_user_sapling_address(
+        &self,
+        request: Request<GetUserSaplingAddressRequest>,
+    ) -> Result<Response<GetUserSaplingAddressResponse>, Status> {
+        let sapling = self.sapling.as_ref().ok_or_else(|| {
+            Status::failed_precondition("sapling runtime not initialised on this coordinator")
+        })?;
+        let req = request.into_inner();
+        if req.tenant_program_id.len() != 32 {
+            return Err(Status::invalid_argument("tenant_program_id must be 32 bytes"));
+        }
+        if req.user_pubkey.len() != 32 {
+            return Err(Status::invalid_argument("user_pubkey must be 32 bytes"));
+        }
+        let mut tenant = [0u8; 32];
+        tenant.copy_from_slice(&req.tenant_program_id);
+        let mut user = [0u8; 32];
+        user.copy_from_slice(&req.user_pubkey);
+
+        let (div, pa) = crate::sapling::diversifier::derive_user_payment_address(
+            &sapling.vault_fvk.vk,
+            &tenant,
+            &user,
+        );
+        let raw43: [u8; 43] = pa.to_bytes();
+
+        let hrp_str = match sapling.network.as_str() {
+            "mainnet" => "zs",
+            "testnet" => "ztestsapling",
+            "regtest" => "zregtestsapling",
+            other => {
+                return Ok(Response::new(GetUserSaplingAddressResponse {
+                    success: false,
+                    payment_address_bech32: String::new(),
+                    payment_address_raw: Vec::new(),
+                    network: other.to_string(),
+                    diversifier: Vec::new(),
+                    error_message: format!("unknown sapling network '{other}'"),
+                }));
+            }
+        };
+        let hrp = bech32::Hrp::parse(hrp_str)
+            .map_err(|e| Status::internal(format!("hrp parse: {e}")))?;
+        let bech32_addr = bech32::encode::<bech32::Bech32>(hrp, &raw43)
+            .map_err(|e| Status::internal(format!("bech32 encode: {e}")))?;
+        Ok(Response::new(GetUserSaplingAddressResponse {
+            success: true,
+            payment_address_bech32: bech32_addr,
+            payment_address_raw: raw43.to_vec(),
+            network: sapling.network.clone(),
+            diversifier: div.0.to_vec(),
+            error_message: String::new(),
+        }))
+    }
+
+    async fn get_user_sapling_balance(
+        &self,
+        request: Request<GetUserSaplingBalanceRequest>,
+    ) -> Result<Response<GetUserSaplingBalanceResponse>, Status> {
+        let sapling = self.sapling.as_ref().ok_or_else(|| {
+            Status::failed_precondition("sapling runtime not initialised on this coordinator")
+        })?;
+        let req = request.into_inner();
+        if req.tenant_program_id.len() != 32 {
+            return Err(Status::invalid_argument("tenant_program_id must be 32 bytes"));
+        }
+        if req.user_pubkey.len() != 32 {
+            return Err(Status::invalid_argument("user_pubkey must be 32 bytes"));
+        }
+        let mut tenant = [0u8; 32];
+        tenant.copy_from_slice(&req.tenant_program_id);
+        let mut user = [0u8; 32];
+        user.copy_from_slice(&req.user_pubkey);
+
+        let (div, _pa) = crate::sapling::diversifier::derive_user_payment_address(
+            &sapling.vault_fvk.vk,
+            &tenant,
+            &user,
+        );
+        let div_bytes: [u8; 11] = div.0;
+
+        let state = sapling.scanner.state.read().await;
+        let unspent_zat = state.unspent_balance_for_diversifier(&div_bytes);
+        let unspent_note_count = state.unspent_notes_for_diversifier(&div_bytes).len() as u32;
+        let last_seen_height = state.last_seen_height;
+        Ok(Response::new(GetUserSaplingBalanceResponse {
+            success: true,
+            unspent_zat,
+            unspent_note_count,
+            last_seen_height,
+            error_message: String::new(),
+        }))
+    }
+
+    async fn prepare_user_sapling_spend(
+        &self,
+        request: Request<PrepareUserSaplingSpendRequest>,
+    ) -> Result<Response<PrepareSaplingSpendResponse>, Status> {
+        let req = request.into_inner();
+        let sapling = self
+            .sapling
+            .as_ref()
+            .ok_or_else(|| {
+                Status::failed_precondition("sapling runtime not initialised on this coordinator")
+            })?
+            .clone();
+        let vault = arr32(&req.vault, "vault")?;
+        let path_hash = arr32(&req.derivation_path_hash, "derivation_path_hash")?;
+        if req.tenant_program_id.len() != 32 {
+            return Err(Status::invalid_argument("tenant_program_id must be 32 bytes"));
+        }
+        if req.user_pubkey.len() != 32 {
+            return Err(Status::invalid_argument("user_pubkey must be 32 bytes"));
+        }
+        if req.recipient_payment_address_raw.len() != 43 {
+            return Err(Status::invalid_argument(
+                "recipient_payment_address_raw must be 43 bytes",
+            ));
+        }
+        let mut recipient_raw = [0u8; 43];
+        recipient_raw.copy_from_slice(&req.recipient_payment_address_raw);
+        let recipient = sapling_crypto::PaymentAddress::from_bytes(&recipient_raw)
+            .ok_or_else(|| {
+                Status::invalid_argument(
+                    "recipient_payment_address_raw rejected by sapling-crypto",
+                )
+            })?;
+        let mut tenant_arr = [0u8; 32];
+        tenant_arr.copy_from_slice(&req.tenant_program_id);
+        let mut user_arr = [0u8; 32];
+        user_arr.copy_from_slice(&req.user_pubkey);
+        let (div, user_payment_address) = crate::sapling::diversifier::derive_user_payment_address(
+            &sapling.vault_fvk.vk,
+            &tenant_arr,
+            &user_arr,
+        );
+
+        let needed = req
+            .amount_zat
+            .checked_add(req.fee_zat)
+            .ok_or_else(|| Status::invalid_argument("amount + fee overflow"))?;
+        let pick = sapling
+            .scanner
+            .pick_note_for_spend_by_diversifier(&div.0, needed)
+            .await
+            .ok_or_else(|| {
+                Status::failed_precondition(format!(
+                    "no unspent note ≥ {} zat at user's diversifier",
+                    needed
+                ))
+            })?;
+        let (note, _position, merkle_path, anchor_height, anchor_root) = pick;
+        let anchor = sapling_crypto::Anchor::from_bytes(anchor_root)
+            .into_option()
+            .ok_or_else(|| Status::internal("anchor root not a valid bls12_381 scalar"))?;
+
+        // Per-user mode: change goes back to the user's per-diversifier
+        // address so leftover value stays attributed to the same user
+        // instead of pooling into the shared bare-vault diversifier.
+        let inputs = PrepareSpendInputs {
+            vault_fvk: sapling.vault_fvk.clone(),
+            vault_payment_address: user_payment_address,
+            note,
+            merkle_path,
+            anchor,
+            recipient,
+            amount_zat: req.amount_zat,
+            fee_zat: req.fee_zat,
+            nsk_bytes: sapling.nsk_bytes,
+            anchor_height: anchor_height as u32,
+            branch_id: zcash_protocol::consensus::BranchId::Nu6_1,
+            vault_pda: vault,
+            derivation_path_hash: path_hash,
+        };
+        let session = match prepare_sapling_spend(sapling.prover.clone(), inputs).await {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::warn!(error = %e, "sapling prepare (user) failed");
+                return Ok(Response::new(PrepareSaplingSpendResponse {
+                    success: false,
+                    sighash_to_sign: Vec::new(),
+                    session_id: Vec::new(),
+                    anchor_height: 0,
+                    error_message: format!("{e:#}"),
+                }));
+            }
+        };
+        let sighash = session.sighash_bytes;
+        let anchor_height_out = session.anchor_height;
+        let mut rng = rand::rngs::OsRng;
+        let id = self.sapling_sessions.insert(&mut rng, session).await;
+        Ok(Response::new(PrepareSaplingSpendResponse {
+            success: true,
+            sighash_to_sign: sighash.to_vec(),
+            session_id: id.0.to_vec(),
+            anchor_height: anchor_height_out,
+            error_message: String::new(),
+        }))
     }
 }
 

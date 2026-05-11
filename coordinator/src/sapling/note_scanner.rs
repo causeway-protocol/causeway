@@ -32,6 +32,9 @@ pub struct ScannedNote {
     pub created_at_height: u64,
     /// `None` until the scanner observes a spend nullifier matching this note.
     pub spent_at_height: Option<u64>,
+    /// 11-byte Sapling diversifier of the note's recipient address.
+    /// Lets us partition unspent notes by user without re-decrypting.
+    pub recipient_diversifier: [u8; 11],
 }
 
 pub struct ScannerState {
@@ -57,6 +60,20 @@ impl ScannerState {
 
     pub fn unspent_balance_zat(&self) -> u64 {
         self.unspent_notes()
+            .iter()
+            .map(|n| n.note.value().inner())
+            .sum()
+    }
+
+    pub fn unspent_notes_for_diversifier(&self, div: &[u8; 11]) -> Vec<&ScannedNote> {
+        self.notes
+            .iter()
+            .filter(|n| n.spent_at_height.is_none() && &n.recipient_diversifier == div)
+            .collect()
+    }
+
+    pub fn unspent_balance_for_diversifier(&self, div: &[u8; 11]) -> u64 {
+        self.unspent_notes_for_diversifier(div)
             .iter()
             .map(|n| n.note.value().inner())
             .sum()
@@ -125,6 +142,33 @@ impl SaplingScannerHandle {
                         "pick_note_for_spend: path root matches anchor"
                     );
                 }
+                return Some((n.note.clone(), n.position, path, anchor.0, anchor.1));
+            }
+        }
+        None
+    }
+
+    /// Same as `pick_note_for_spend` but restricted to notes addressed to
+    /// a specific diversifier (per-user vault address). Returns `None`
+    /// when the user has no unspent note ≥ `min_value_zat`.
+    pub async fn pick_note_for_spend_by_diversifier(
+        &self,
+        recipient_diversifier: &[u8; 11],
+        min_value_zat: u64,
+    ) -> Option<(
+        Note,
+        Position,
+        incrementalmerkletree::MerklePath<Node, 32>,
+        u64,
+        [u8; 32],
+    )> {
+        let s = self.state.read().await;
+        let anchor = s.current_anchor?;
+        let mut candidates: Vec<&ScannedNote> = s.unspent_notes_for_diversifier(recipient_diversifier);
+        candidates.sort_by_key(|n| std::cmp::Reverse(n.note.value().inner()));
+        for n in candidates {
+            if n.note.value().inner() >= min_value_zat {
+                let path = n.witness.path()?;
                 return Some((n.note.clone(), n.position, path, anchor.0, anchor.1));
             }
         }
@@ -309,7 +353,7 @@ async fn ingest_block(
                 }
             }
 
-            if let Some((note, _to)) = decrypted {
+            if let Some((note, to)) = decrypted {
                 // Append to tree first so size() = leaf-index + 1 after
                 // the append; from_tree then snapshots that state and
                 // future appends advance the witness's frontier.
@@ -317,16 +361,19 @@ async fn ingest_block(
                 let position = (s.tree.size() - 1) as u64;
                 let witness = IncrementalWitness::from_tree(s.tree.clone())
                     .ok_or_else(|| anyhow!("IncrementalWitness::from_tree returned None"))?;
+                let recipient_diversifier = to.diversifier().0;
                 s.notes.push(ScannedNote {
                     note,
                     position: Position::from(position),
                     witness,
                     created_at_height: height,
                     spent_at_height: None,
+                    recipient_diversifier,
                 });
                 tracing::info!(
                     height,
                     position,
+                    diversifier = %hex::encode(recipient_diversifier),
                     "scanner: detected vault note (compact decryption succeeded)"
                 );
             } else {

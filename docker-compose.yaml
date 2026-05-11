@@ -209,7 +209,7 @@ services:
       - ./bootstrap/eth-identities/operator-0.key:/var/causeway/eth-identities/operator-0.key:ro
       - ./bootstrap/zec-shares/operator-0.json:/var/causeway/zec-shares/operator-0.json:ro
       - ./bootstrap/zec-identities/operator-0.key:/var/causeway/zec-identities/operator-0.key:ro
-      - ./bootstrap/sapling-shares/operator-0.json:/var/causeway/sapling-shares/operator-0.json:ro
+      - ./bootstrap-mainnet/sapling-shares/operator-0.json:/var/causeway/sapling-shares/operator-0.json:ro
       - ./bootstrap/orchard-shares/operator-0.json:/var/causeway/orchard-shares/operator-0.json:ro
     ports:
       - "50051:50051"
@@ -238,7 +238,7 @@ services:
       - ./bootstrap/eth-identities/operator-1.key:/var/causeway/eth-identities/operator-1.key:ro
       - ./bootstrap/zec-shares/operator-1.json:/var/causeway/zec-shares/operator-1.json:ro
       - ./bootstrap/zec-identities/operator-1.key:/var/causeway/zec-identities/operator-1.key:ro
-      - ./bootstrap/sapling-shares/operator-1.json:/var/causeway/sapling-shares/operator-1.json:ro
+      - ./bootstrap-mainnet/sapling-shares/operator-1.json:/var/causeway/sapling-shares/operator-1.json:ro
       - ./bootstrap/orchard-shares/operator-1.json:/var/causeway/orchard-shares/operator-1.json:ro
     ports: ["50052:50052"]
 
@@ -266,7 +266,7 @@ services:
       - ./bootstrap/eth-identities/operator-2.key:/var/causeway/eth-identities/operator-2.key:ro
       - ./bootstrap/zec-shares/operator-2.json:/var/causeway/zec-shares/operator-2.json:ro
       - ./bootstrap/zec-identities/operator-2.key:/var/causeway/zec-identities/operator-2.key:ro
-      - ./bootstrap/sapling-shares/operator-2.json:/var/causeway/sapling-shares/operator-2.json:ro
+      - ./bootstrap-mainnet/sapling-shares/operator-2.json:/var/causeway/sapling-shares/operator-2.json:ro
       - ./bootstrap/orchard-shares/operator-2.json:/var/causeway/orchard-shares/operator-2.json:ro
     ports: ["50053:50053"]
 
@@ -294,7 +294,7 @@ services:
       - ./bootstrap/eth-identities/operator-3.key:/var/causeway/eth-identities/operator-3.key:ro
       - ./bootstrap/zec-shares/operator-3.json:/var/causeway/zec-shares/operator-3.json:ro
       - ./bootstrap/zec-identities/operator-3.key:/var/causeway/zec-identities/operator-3.key:ro
-      - ./bootstrap/sapling-shares/operator-3.json:/var/causeway/sapling-shares/operator-3.json:ro
+      - ./bootstrap-mainnet/sapling-shares/operator-3.json:/var/causeway/sapling-shares/operator-3.json:ro
       - ./bootstrap/orchard-shares/operator-3.json:/var/causeway/orchard-shares/operator-3.json:ro
     ports: ["50054:50054"]
 
@@ -322,7 +322,7 @@ services:
       - ./bootstrap/eth-identities/operator-4.key:/var/causeway/eth-identities/operator-4.key:ro
       - ./bootstrap/zec-shares/operator-4.json:/var/causeway/zec-shares/operator-4.json:ro
       - ./bootstrap/zec-identities/operator-4.key:/var/causeway/zec-identities/operator-4.key:ro
-      - ./bootstrap/sapling-shares/operator-4.json:/var/causeway/sapling-shares/operator-4.json:ro
+      - ./bootstrap-mainnet/sapling-shares/operator-4.json:/var/causeway/sapling-shares/operator-4.json:ro
       - ./bootstrap/orchard-shares/operator-4.json:/var/causeway/orchard-shares/operator-4.json:ro
     ports: ["50055:50055"]
 
@@ -350,7 +350,7 @@ services:
       - ./bootstrap/eth-identities/operator-5.key:/var/causeway/eth-identities/operator-5.key:ro
       - ./bootstrap/zec-shares/operator-5.json:/var/causeway/zec-shares/operator-5.json:ro
       - ./bootstrap/zec-identities/operator-5.key:/var/causeway/zec-identities/operator-5.key:ro
-      - ./bootstrap/sapling-shares/operator-5.json:/var/causeway/sapling-shares/operator-5.json:ro
+      - ./bootstrap-mainnet/sapling-shares/operator-5.json:/var/causeway/sapling-shares/operator-5.json:ro
       - ./bootstrap/orchard-shares/operator-5.json:/var/causeway/orchard-shares/operator-5.json:ro
     ports: ["50056:50056"]
 
@@ -378,7 +378,7 @@ services:
       - ./bootstrap/eth-identities/operator-6.key:/var/causeway/eth-identities/operator-6.key:ro
       - ./bootstrap/zec-shares/operator-6.json:/var/causeway/zec-shares/operator-6.json:ro
       - ./bootstrap/zec-identities/operator-6.key:/var/causeway/zec-identities/operator-6.key:ro
-      - ./bootstrap/sapling-shares/operator-6.json:/var/causeway/sapling-shares/operator-6.json:ro
+      - ./bootstrap-mainnet/sapling-shares/operator-6.json:/var/causeway/sapling-shares/operator-6.json:ro
       - ./bootstrap/orchard-shares/operator-6.json:/var/causeway/orchard-shares/operator-6.json:ro
     ports: ["50057:50057"]
 
@@ -411,21 +411,22 @@ services:
       CAUSEWAY_PUBLIC_KEY_PACKAGE_PATH: /var/causeway/public-key-package.hex
       CAUSEWAY_ETH_PUBLIC_KEY_PATH: /var/causeway/eth-public-key.hex
       CAUSEWAY_ZEC_PUBLIC_KEY_PATH: /var/causeway/zec-public-key.hex
+      CAUSEWAY_TENANT_PROGRAM_ID_BS58: 6dZjhd4Avpcoa8XdUjzm3or9q11vKdJnDS3hKjFjm4Hi
       CAUSEWAY_SAPLING_PUBLIC_KEY_PATH: /var/causeway/sapling-public-key-package.hex
       CAUSEWAY_SAPLING_SPEND_PARAMS: /var/causeway/sapling-params/sapling-spend.params
       CAUSEWAY_SAPLING_OUTPUT_PARAMS: /var/causeway/sapling-params/sapling-output.params
       CAUSEWAY_SAPLING_VAULT_FVK_PATH: /var/causeway/sapling-vault-fvk.json
-      CAUSEWAY_LIGHTWALLETD_URL: http://lightwalletd:9067
-      CAUSEWAY_ZCASHD_RPC: http://causeway:causeway_dev@zcashd:18232
+      CAUSEWAY_LIGHTWALLETD_URL: https://zec.rocks:443
+      CAUSEWAY_SAPLING_SCANNER_START_HEIGHT: "3337180"
       CAUSEWAY_COORDINATOR_DB: postgres://causeway:causeway_dev@postgres:5432/causeway_coordinator
       RUST_LOG: info,causeway_coordinator=debug
     volumes:
       - ./bootstrap/public-key-package.hex:/var/causeway/public-key-package.hex:ro
       - ./bootstrap/public-key-eth.hex:/var/causeway/eth-public-key.hex:ro
       - ./bootstrap/public-key-zec.hex:/var/causeway/zec-public-key.hex:ro
-      - ./bootstrap/sapling-public-key-package.hex:/var/causeway/sapling-public-key-package.hex:ro
-      - ./bootstrap/sapling-public-key-package.json:/var/causeway/sapling-public-key-package.json:ro
-      - ./bootstrap/sapling-vault-fvk.json:/var/causeway/sapling-vault-fvk.json:ro
+      - ./bootstrap-mainnet/sapling-public-key-package.hex:/var/causeway/sapling-public-key-package.hex:ro
+      - ./bootstrap-mainnet/sapling-public-key-package.json:/var/causeway/sapling-public-key-package.json:ro
+      - ./bootstrap-mainnet/sapling-vault-fvk.json:/var/causeway/sapling-vault-fvk.json:ro
       - ./bootstrap/sapling-params:/var/causeway/sapling-params:ro
     ports:
       - "50090:50090"
@@ -450,21 +451,22 @@ services:
       CAUSEWAY_PUBLIC_KEY_PACKAGE_PATH: /var/causeway/public-key-package.hex
       CAUSEWAY_ETH_PUBLIC_KEY_PATH: /var/causeway/eth-public-key.hex
       CAUSEWAY_ZEC_PUBLIC_KEY_PATH: /var/causeway/zec-public-key.hex
+      CAUSEWAY_TENANT_PROGRAM_ID_BS58: 6dZjhd4Avpcoa8XdUjzm3or9q11vKdJnDS3hKjFjm4Hi
       CAUSEWAY_SAPLING_PUBLIC_KEY_PATH: /var/causeway/sapling-public-key-package.hex
       CAUSEWAY_SAPLING_SPEND_PARAMS: /var/causeway/sapling-params/sapling-spend.params
       CAUSEWAY_SAPLING_OUTPUT_PARAMS: /var/causeway/sapling-params/sapling-output.params
       CAUSEWAY_SAPLING_VAULT_FVK_PATH: /var/causeway/sapling-vault-fvk.json
-      CAUSEWAY_LIGHTWALLETD_URL: http://lightwalletd:9067
-      CAUSEWAY_ZCASHD_RPC: http://causeway:causeway_dev@zcashd:18232
+      CAUSEWAY_LIGHTWALLETD_URL: https://zec.rocks:443
+      CAUSEWAY_SAPLING_SCANNER_START_HEIGHT: "3337180"
       CAUSEWAY_COORDINATOR_DB: postgres://causeway:causeway_dev@postgres:5432/causeway_coordinator
       RUST_LOG: info,causeway_coordinator=debug
     volumes:
       - ./bootstrap/public-key-package.hex:/var/causeway/public-key-package.hex:ro
       - ./bootstrap/public-key-eth.hex:/var/causeway/eth-public-key.hex:ro
       - ./bootstrap/public-key-zec.hex:/var/causeway/zec-public-key.hex:ro
-      - ./bootstrap/sapling-public-key-package.hex:/var/causeway/sapling-public-key-package.hex:ro
-      - ./bootstrap/sapling-public-key-package.json:/var/causeway/sapling-public-key-package.json:ro
-      - ./bootstrap/sapling-vault-fvk.json:/var/causeway/sapling-vault-fvk.json:ro
+      - ./bootstrap-mainnet/sapling-public-key-package.hex:/var/causeway/sapling-public-key-package.hex:ro
+      - ./bootstrap-mainnet/sapling-public-key-package.json:/var/causeway/sapling-public-key-package.json:ro
+      - ./bootstrap-mainnet/sapling-vault-fvk.json:/var/causeway/sapling-vault-fvk.json:ro
       - ./bootstrap/sapling-params:/var/causeway/sapling-params:ro
     ports:
       - "50091:50091"

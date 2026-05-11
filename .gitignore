@@ -55,3 +55,10 @@ docs/
 *.log
 logs/
 bootstrap-mainnet/
+
+# Deploy artifacts — operational scripts, encrypted bundles, age
+# identity. Nothing under deploy/ is meant for the public repo.
+deploy/
+
+# Experiments / spikes — research code, not for the public repo.
+experiments/
