@@ -162,30 +162,55 @@ async fn main() -> Result<()> {
         tracing::info!("no ECDSA shares (ETH or ZEC) — running BTC-only");
     }
 
-    // Sapling FROST-RedJubjub. Optional — gated on
-    // `sapling-shares/operator-{index}.json` existing on disk.
+    // ReddsaSigning service — Sapling + Orchard FROST. Each pool is
+    // optional and gated on its share file being on disk. We mount the
+    // multi-pool service if EITHER share is present.
     let sapling_share_path = std::env::var("CAUSEWAY_OPERATOR_SAPLING_SHARE_PATH")
         .unwrap_or_else(|_| format!("/var/causeway/sapling-shares/operator-{}.json", index));
-    if std::path::Path::new(&sapling_share_path).exists() {
+    let orchard_share_path = std::env::var("CAUSEWAY_OPERATOR_ORCHARD_SHARE_PATH")
+        .unwrap_or_else(|_| format!("/var/causeway/orchard-shares/operator-{}.json", index));
+
+    let sapling_handler = if std::path::Path::new(&sapling_share_path).exists() {
         match load_sapling_share(std::path::Path::new(&sapling_share_path)) {
             Ok(handler) => {
-                tracing::info!(
-                    asset = "Sapling",
-                    "Sapling FROST share loaded; ReddsaSigning service registered"
-                );
-                let svc = causeway_operator::sapling::grpc::ReddsaSigningService::new(
-                    Arc::new(handler),
-                );
-                server_builder_with_btc = server_builder_with_btc.add_service(
-                    causeway_reddsa::wire::reddsa_signing_server::ReddsaSigningServer::new(svc),
-                );
+                tracing::info!(asset = "Sapling", "Sapling FROST share loaded");
+                Some(Arc::new(handler))
             }
             Err(e) => {
                 tracing::warn!(error = %e, "Sapling share found but failed to load");
+                None
             }
         }
     } else {
         tracing::info!(sapling_share_path = %sapling_share_path, "no Sapling share present");
+        None
+    };
+
+    let orchard_handler = if std::path::Path::new(&orchard_share_path).exists() {
+        match load_orchard_share(std::path::Path::new(&orchard_share_path)) {
+            Ok(handler) => {
+                tracing::info!(asset = "Orchard", "Orchard FROST share loaded");
+                Some(Arc::new(handler))
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "Orchard share found but failed to load");
+                None
+            }
+        }
+    } else {
+        tracing::info!(orchard_share_path = %orchard_share_path, "no Orchard share present");
+        None
+    };
+
+    if sapling_handler.is_some() || orchard_handler.is_some() {
+        let svc = causeway_operator::sapling::grpc::ReddsaSigningService::with_pools(
+            sapling_handler,
+            orchard_handler,
+        );
+        tracing::info!("ReddsaSigning service registered (Sapling + Orchard dispatch)");
+        server_builder_with_btc = server_builder_with_btc.add_service(
+            causeway_reddsa::wire::reddsa_signing_server::ReddsaSigningServer::new(svc),
+        );
     }
 
     tracing::info!(%addr, "operator gRPC server listening");
@@ -203,6 +228,16 @@ fn load_sapling_share(
     let envelope: causeway_reddsa::share::SaplingShareFile =
         serde_json::from_str(&raw).context("parse sapling share envelope")?;
     causeway_operator::sapling::handler::SaplingHandler::from_share_file(envelope)
+        .map_err(|e| anyhow::anyhow!("from_share_file: {e}"))
+}
+
+fn load_orchard_share(
+    path: &std::path::Path,
+) -> Result<causeway_operator::orchard::handler::OrchardHandler> {
+    let raw = std::fs::read_to_string(path).context("read orchard share file")?;
+    let envelope: causeway_reddsa::orchard_share::OrchardShareFile =
+        serde_json::from_str(&raw).context("parse orchard share envelope")?;
+    causeway_operator::orchard::handler::OrchardHandler::from_share_file(envelope)
         .map_err(|e| anyhow::anyhow!("from_share_file: {e}"))
 }
 
