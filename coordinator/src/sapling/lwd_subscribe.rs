@@ -97,6 +97,19 @@ impl LwdClient {
         Ok(resp.into_inner().sapling_tree)
     }
 
+    /// Fetch the serialized Orchard note-commitment tree state at
+    /// `height`. Same `z_gettreestate`-style return as
+    /// `get_sapling_tree_state` but for the Orchard pool — required
+    /// to bootstrap an Orchard scanner that starts mid-chain.
+    pub async fn get_orchard_tree_state(&mut self, height: u64) -> Result<String> {
+        let resp = self
+            .inner
+            .get_tree_state(BlockId { height, hash: vec![] })
+            .await
+            .with_context(|| format!("get_tree_state at height {height}"))?;
+        Ok(resp.into_inner().orchard_tree)
+    }
+
     pub async fn send_transaction(&mut self, raw_tx: Vec<u8>) -> Result<i32> {
         let resp = self
             .inner
