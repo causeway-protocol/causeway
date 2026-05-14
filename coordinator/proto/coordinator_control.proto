@@ -278,6 +278,104 @@ service CoordinatorControl {
   rpc GetUserSaplingAddress(GetUserSaplingAddressRequest) returns (GetUserSaplingAddressResponse);
   rpc GetUserSaplingBalance(GetUserSaplingBalanceRequest) returns (GetUserSaplingBalanceResponse);
   rpc PrepareUserSaplingSpend(PrepareUserSaplingSpendRequest) returns (PrepareSaplingSpendResponse);
+
+  // ── Orchard ──────────────────────────────────────────────────
+  rpc GetOrchardVaultAddress(GetOrchardVaultAddressRequest) returns (GetOrchardVaultAddressResponse);
+  rpc GetUserOrchardAddress(GetUserOrchardAddressRequest) returns (GetUserOrchardAddressResponse);
+  rpc GetUserOrchardBalance(GetUserOrchardBalanceRequest) returns (GetUserOrchardBalanceResponse);
+  rpc PrepareUserOrchardSpend(PrepareUserOrchardSpendRequest) returns (PrepareOrchardSpendResponse);
+  rpc RunOrchardSigningRound(RunOrchardSigningRoundRequest) returns (RunOrchardSigningRoundResponse);
+  rpc BroadcastOrchardTx(BroadcastOrchardTxRequest) returns (BroadcastOrchardTxResponse);
+}
+
+// ─── Orchard RPCs ──────────────────────────────────────────────
+
+message GetOrchardVaultAddressRequest {
+  bytes vault = 1; // optional; if empty the coordinator picks the active vault
+}
+
+message GetOrchardVaultAddressResponse {
+  bool success = 1;
+  string payment_address_bech32 = 2;
+  bytes payment_address_raw = 3; // 43 bytes
+  bytes diversifier = 4;         // 11 bytes
+  string network = 5;            // "main" | "test" | "regtest"
+  string error_message = 6;
+}
+
+message GetUserOrchardAddressRequest {
+  bytes tenant_program_id = 1; // 32 bytes
+  bytes user_pubkey = 2;       // 32 bytes
+}
+
+message GetUserOrchardAddressResponse {
+  bool success = 1;
+  string payment_address_bech32 = 2;
+  bytes payment_address_raw = 3;
+  bytes diversifier = 4;
+  string network = 5;
+  string error_message = 6;
+}
+
+message GetUserOrchardBalanceRequest {
+  bytes tenant_program_id = 1;
+  bytes user_pubkey = 2;
+}
+
+message GetUserOrchardBalanceResponse {
+  bool success = 1;
+  uint64 unspent_zat = 2;
+  uint32 note_count = 3;
+  uint64 last_seen_height = 4;
+  string error_message = 5;
+}
+
+message PrepareUserOrchardSpendRequest {
+  bytes vault = 1;
+  bytes recipient_payment_address_raw = 2; // 43 bytes
+  uint64 amount_zat = 3;
+  uint64 fee_zat = 4;
+  bytes derivation_path_hash = 5;
+  bytes tenant_program_id = 6;
+  bytes user_pubkey = 7;
+}
+
+message PrepareOrchardSpendResponse {
+  bool success = 1;
+  bytes sighash_to_sign = 2;
+  bytes session_id = 3;
+  uint64 anchor_height = 4;
+  string error_message = 5;
+}
+
+message RunOrchardSigningRoundRequest {
+  bytes session_id = 1;
+  bytes signing_request_pda = 2;
+  bytes vault = 3;
+  bytes derivation_path_hash = 4;
+  uint32 attempt_index = 5;
+  uint32 participating_bitmask = 6;
+}
+
+message RunOrchardSigningRoundResponse {
+  bool success = 1;
+  bytes round_id = 2;
+  bytes final_signature = 3;
+  repeated OperatorAttestation attestations = 4;
+  bytes raw_tx = 5;
+  bytes txid = 6;
+  string error_message = 7;
+}
+
+message BroadcastOrchardTxRequest {
+  bytes raw_tx = 1;
+}
+
+message BroadcastOrchardTxResponse {
+  bool success = 1;
+  bytes txid = 2;
+  int32 lwd_error_code = 3;
+  string error_message = 4;
 }
 
 // Per-user Sapling deposit address — diversifier derived from
