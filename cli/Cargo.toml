@@ -59,6 +59,7 @@ zcash_encoding = "0.4"
 zcash_protocol = "0.8"
 sapling-crypto = { version = "0.7", features = ["temporary-zcashd"] }
 orchard = "0.13"
+pasta_curves = "0.5"
 ripemd = "0.1"
 blake2b_simd = "1"
 jubjub = "0.10"
