@@ -35,9 +35,13 @@ pub struct OrchardSession {
     pub vault: [u8; 32],
     pub derivation_path_hash: [u8; 32],
     pub pczt_bundle: PcztBundle,
+    /// Post-shuffle action index of the user's real spend. Orchard
+    /// pads + shuffles bundles for indistinguishability; finalize
+    /// has to apply_signature at the right index.
+    pub spend_action_index: usize,
     /// 32-byte spend-auth randomizer (pallas::Scalar little-endian).
-    /// Pulled out of `pczt_bundle.actions()[0].spend().alpha()` after
-    /// `build_for_pczt`. The FROST round MUST use this value.
+    /// Pulled out of `pczt_bundle.actions()[spend_action_index].spend().alpha()`
+    /// after `build_for_pczt`. The FROST round MUST use this value.
     pub alpha_bytes: [u8; 32],
     /// 32-byte ZIP-244 shielded sighash.
     pub sighash_bytes: [u8; 32],

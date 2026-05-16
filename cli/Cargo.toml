@@ -81,6 +81,14 @@ sha3 = "0.10"
 hex = "0.4"
 bs58 = "0.5"
 alloy = { version = "0.5", features = ["consensus", "rpc-types-eth", "network", "rlp", "k256"] }
+# orchard e2e regtest test deps
+causeway-coordinator = { path = "../coordinator" }
+incrementalmerkletree = "0.8"
+bridgetree = "0.7"
+zcash_address = "0.11"
+zcash_note_encryption = "0.4"
+frost-rerandomized = "=0.6"
+rand_core = "0.6"
 
 [build-dependencies]
 tonic-build = "0.12"

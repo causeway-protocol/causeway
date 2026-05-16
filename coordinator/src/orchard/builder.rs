@@ -21,7 +21,7 @@
 use anyhow::{anyhow, Result};
 use rand::rngs::OsRng;
 
-use orchard::builder::{Builder as OrchardBuilder, BundleType};
+use orchard::builder::{Builder as OrchardBuilder, BundleMetadata, BundleType};
 use orchard::keys::FullViewingKey;
 use orchard::tree::MerklePath as OrchardMerklePath;
 use orchard::value::NoteValue;
@@ -48,6 +48,12 @@ pub struct UnsignedOrchardBundle {
     pub pczt: PcztBundle,
     /// Anchor root the consensus check will validate against.
     pub anchor_root: [u8; 32],
+    /// Index of the user's spend in the post-shuffle action layout.
+    /// The orchard builder shuffles spends + outputs for
+    /// indistinguishability — without consulting metadata callers
+    /// would sign the wrong action and `apply_signature` would
+    /// reject with `InvalidExternalSignature`.
+    pub spend_action_index: usize,
 }
 
 /// Construct the unsigned PCZT bundle (Builder::build_for_pczt).
@@ -93,12 +99,19 @@ pub fn build_unsigned_pczt(inputs: BuildSpendInputs<'_>) -> Result<UnsignedOrcha
             .map_err(|e| anyhow!("add_output change: {e:?}"))?;
     }
 
-    let (pczt, _metadata) = builder
+    let (pczt, metadata): (PcztBundle, BundleMetadata) = builder
         .build_for_pczt(&mut rng)
         .map_err(|e| anyhow!("build_for_pczt: {e:?}"))?;
+    let spend_action_index = metadata
+        .spend_action_index(0)
+        .ok_or_else(|| anyhow!("BundleMetadata::spend_action_index(0) returned None"))?;
 
     let anchor_root = inputs.anchor.to_bytes();
-    Ok(UnsignedOrchardBundle { pczt, anchor_root })
+    Ok(UnsignedOrchardBundle {
+        pczt,
+        anchor_root,
+        spend_action_index,
+    })
 }
 
 /// `ZatBalance` is what the orchard PCZT pipeline is parameterised

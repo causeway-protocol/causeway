@@ -33,13 +33,20 @@ pub struct FinalisedOrchardTx {
 /// Splice the aggregated FROST signature into the action's
 /// spend_auth_sig slot. `frost_sig_bytes` is the 64-byte BIP-340-style
 /// RedPallas signature output by `causeway_reddsa::orchard::aggregate`.
+///
+/// `spend_action_index` is the post-shuffle index of the user's spend
+/// in the bundle's action vector (returned from
+/// `builder::build_unsigned_pczt` via `UnsignedOrchardBundle::spend_action_index`).
+/// Orchard pads + shuffles bundles for indistinguishability, so the
+/// real spend isn't always at action[0].
 pub fn apply_signature(
     pczt: &mut PcztBundle,
+    spend_action_index: usize,
     sighash: [u8; 32],
     frost_sig_bytes: [u8; 64],
 ) -> Result<()> {
     let frost_sig = redpallas::Signature::<redpallas::SpendAuth>::from(frost_sig_bytes);
-    pczt.actions_mut()[0]
+    pczt.actions_mut()[spend_action_index]
         .apply_signature(sighash, frost_sig)
         .map_err(|e| anyhow!("orchard apply_signature: {e:?}"))?;
     Ok(())

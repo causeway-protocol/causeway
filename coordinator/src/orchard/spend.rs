@@ -68,7 +68,7 @@ pub async fn build_threshold_signed_orchard_spend(
     let expiry_height = inputs.anchor_height + 40;
 
     // ---- Build unsigned PCZT bundle ----
-    let UnsignedOrchardBundle { mut pczt, .. } = builder::build_unsigned_pczt(BuildSpendInputs {
+    let unsigned = builder::build_unsigned_pczt(BuildSpendInputs {
         vault_fvk: inputs.vault_fvk.clone(),
         vault_payment_address: inputs.vault_payment_address,
         note: inputs.note.clone(),
@@ -80,6 +80,8 @@ pub async fn build_threshold_signed_orchard_spend(
         anchor_height: inputs.anchor_height,
         _marker: std::marker::PhantomData,
     })?;
+    let mut pczt = unsigned.pczt;
+    let spend_action_index = unsigned.spend_action_index;
 
     // ---- Halo 2 prove (blocking pool, ~12s release) ----
     let prover_arc = prover.clone();
@@ -102,7 +104,7 @@ pub async fn build_threshold_signed_orchard_spend(
         .map_err(|e| anyhow!("orchard finalize_io: {e:?}"))?;
 
     // ---- Pull α from PCZT, drive FROST round ----
-    let alpha_bytes = extract_alpha_bytes(&pczt)?;
+    let alpha_bytes = extract_alpha_bytes(&pczt, spend_action_index)?;
     let mut round_id = [0u8; 32];
     round_id.copy_from_slice(&sighash_bytes);
     let round_outcome = run_orchard_round(OrchardRoundInputs {
@@ -117,7 +119,7 @@ pub async fn build_threshold_signed_orchard_spend(
     .context("run_orchard_round")?;
 
     // ---- Apply signature → binding sig → freeze ----
-    apply_signature(&mut pczt, sighash_bytes, round_outcome.signature)?;
+    apply_signature(&mut pczt, spend_action_index, sighash_bytes, round_outcome.signature)?;
     let finalised = extract_and_freeze(pczt, sighash_bytes, inputs.branch_id, expiry_height)?;
 
     Ok(ShieldedOrchardSpendOutput {
@@ -152,7 +154,7 @@ pub async fn prepare_orchard_spend(
 ) -> Result<(OrchardSessionId, [u8; 32], u32)> {
     let expiry_height = inputs.anchor_height + 40;
 
-    let UnsignedOrchardBundle { mut pczt, .. } = builder::build_unsigned_pczt(BuildSpendInputs {
+    let unsigned = builder::build_unsigned_pczt(BuildSpendInputs {
         vault_fvk: inputs.vault_fvk.clone(),
         vault_payment_address: inputs.vault_payment_address,
         note: inputs.note,
@@ -164,6 +166,8 @@ pub async fn prepare_orchard_spend(
         anchor_height: inputs.anchor_height,
         _marker: std::marker::PhantomData,
     })?;
+    let mut pczt = unsigned.pczt;
+    let spend_action_index = unsigned.spend_action_index;
 
     let prover_arc = prover.clone();
     let pczt = tokio::task::spawn_blocking(move || -> Result<PcztBundle> {
@@ -180,12 +184,13 @@ pub async fn prepare_orchard_spend(
     let mut rng = OsRng;
     pczt.finalize_io(sighash_bytes, &mut rng)
         .map_err(|e| anyhow!("orchard finalize_io (prepare): {e:?}"))?;
-    let alpha_bytes = extract_alpha_bytes(&pczt)?;
+    let alpha_bytes = extract_alpha_bytes(&pczt, spend_action_index)?;
 
     let session = OrchardSession {
         vault: inputs.vault_pda,
         derivation_path_hash: inputs.derivation_path_hash,
         pczt_bundle: pczt,
+        spend_action_index,
         alpha_bytes,
         sighash_bytes,
         anchor_height: inputs.anchor_height,
@@ -224,6 +229,7 @@ pub async fn run_signing_round_for_session(
         .ok_or_else(|| anyhow!("orchard session id unknown or expired"))?;
     let mut pczt = session.pczt_bundle;
     let sighash_bytes = session.sighash_bytes;
+    let spend_action_index = session.spend_action_index;
 
     let mut round_id = [0u8; 32];
     round_id.copy_from_slice(&sighash_bytes);
@@ -238,7 +244,7 @@ pub async fn run_signing_round_for_session(
     .await
     .context("run_orchard_round (session)")?;
 
-    apply_signature(&mut pczt, sighash_bytes, round_outcome.signature)?;
+    apply_signature(&mut pczt, spend_action_index, sighash_bytes, round_outcome.signature)?;
     let FinalisedOrchardTx { raw_tx, txid } =
         extract_and_freeze(pczt, sighash_bytes, session.branch_id, session.expiry_height)?;
 
@@ -250,20 +256,22 @@ pub async fn run_signing_round_for_session(
     })
 }
 
-/// Extract α (spend-auth randomizer) from the PCZT bundle's first
-/// action. The Builder picked α and committed to it via `rk`; FROST
-/// must rerandomize with the SAME α or `apply_signature` will reject.
-fn extract_alpha_bytes(pczt: &PcztBundle) -> Result<[u8; 32]> {
+/// Extract α (spend-auth randomizer) from the PCZT bundle's real
+/// spend action. The Builder picked α and committed to it via `rk`;
+/// FROST must rerandomize with the SAME α or `apply_signature` will
+/// reject. Use the metadata-returned `spend_action_index` so we hit
+/// the user's real spend (not a padding dummy).
+fn extract_alpha_bytes(pczt: &PcztBundle, spend_action_index: usize) -> Result<[u8; 32]> {
     let action = pczt
         .actions()
-        .first()
-        .ok_or_else(|| anyhow!("orchard PCZT has no actions"))?;
+        .get(spend_action_index)
+        .ok_or_else(|| anyhow!("orchard PCZT has no action at index {spend_action_index}"))?;
     let alpha = action
         .spend()
         .alpha()
         .as_ref()
         .copied()
-        .ok_or_else(|| anyhow!("orchard PCZT spend missing alpha"))?;
+        .ok_or_else(|| anyhow!("orchard PCZT spend missing alpha at index {spend_action_index}"))?;
     Ok(alpha.to_repr())
 }
 
