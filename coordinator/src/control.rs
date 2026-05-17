@@ -31,15 +31,26 @@ use crate::sapling::spend::{
 };
 use crate::sapling::state::SaplingRuntimeState;
 
+use crate::orchard::session::{OrchardSessionCache, OrchardSessionId};
+use crate::orchard::spend::{
+    prepare_orchard_spend, run_signing_round_for_session as run_orchard_signing_round_for_session,
+    OrchardSessionRunInputs, PrepareOrchardSpendInputs,
+};
+use crate::orchard::state::OrchardRuntimeState;
+
 use proto::{
-    BroadcastSaplingTxRequest, BroadcastSaplingTxResponse,
-    BuildAndSignSaplingSpendRequest, BuildAndSignSaplingSpendResponse,
-    GetSaplingVaultAddressRequest, GetSaplingVaultAddressResponse,
+    BroadcastOrchardTxRequest, BroadcastOrchardTxResponse, BroadcastSaplingTxRequest,
+    BroadcastSaplingTxResponse, BuildAndSignSaplingSpendRequest,
+    BuildAndSignSaplingSpendResponse, GetOrchardVaultAddressRequest,
+    GetOrchardVaultAddressResponse, GetSaplingVaultAddressRequest,
+    GetSaplingVaultAddressResponse, GetUserOrchardAddressRequest,
+    GetUserOrchardAddressResponse, GetUserOrchardBalanceRequest, GetUserOrchardBalanceResponse,
     GetUserSaplingAddressRequest, GetUserSaplingAddressResponse,
-    GetUserSaplingBalanceRequest, GetUserSaplingBalanceResponse,
-    PrepareSaplingSpendRequest, PrepareSaplingSpendResponse,
-    PrepareUserSaplingSpendRequest,
-    RunSaplingSigningRoundRequest, RunSaplingSigningRoundResponse,
+    GetUserSaplingBalanceRequest, GetUserSaplingBalanceResponse, PrepareOrchardSpendResponse,
+    PrepareSaplingSpendRequest, PrepareSaplingSpendResponse, PrepareUserOrchardSpendRequest,
+    PrepareUserSaplingSpendRequest, RunOrchardSigningRoundRequest,
+    RunOrchardSigningRoundResponse, RunSaplingSigningRoundRequest,
+    RunSaplingSigningRoundResponse,
 };
 
 /// Per-process state for the control plane.
@@ -70,6 +81,14 @@ pub struct ControlService {
     /// `RunSaplingSigningRound` flow). Stays Default-empty when
     /// `sapling` is None.
     pub sapling_sessions: SessionCache,
+    /// Orchard runtime: vault FVK + orchard FROST PublicKeyPackage +
+    /// scanner + Halo 2 prover. Optional — coordinator boots fine
+    /// without shielded-orchard support if the bootstrap files
+    /// aren't present.
+    pub orchard: Option<Arc<OrchardRuntimeState>>,
+    /// Orchard prepare→run session cache. Stays empty when
+    /// `orchard` is None.
+    pub orchard_sessions: OrchardSessionCache,
 }
 
 impl ControlService {
@@ -81,6 +100,28 @@ impl ControlService {
         zec_vault_pubkey: Option<[u8; 33]>,
         sapling: Option<Arc<SaplingRuntimeState>>,
     ) -> Self {
+        Self::with_orchard(
+            operator_endpoints,
+            public_key_package,
+            tenant_program_id,
+            eth_vault_pubkey,
+            zec_vault_pubkey,
+            sapling,
+            None,
+        )
+    }
+
+    /// Build a coordinator that supports both sapling AND orchard.
+    /// Either runtime may be None — coordinator boots fine without.
+    pub fn with_orchard(
+        operator_endpoints: [String; 7],
+        public_key_package: Arc<frost::keys::PublicKeyPackage>,
+        tenant_program_id: [u8; 32],
+        eth_vault_pubkey: Option<[u8; 33]>,
+        zec_vault_pubkey: Option<[u8; 33]>,
+        sapling: Option<Arc<SaplingRuntimeState>>,
+        orchard: Option<Arc<OrchardRuntimeState>>,
+    ) -> Self {
         Self {
             operator_endpoints,
             public_key_package,
@@ -89,6 +130,8 @@ impl ControlService {
             zec_vault_pubkey,
             sapling,
             sapling_sessions: SessionCache::new(),
+            orchard,
+            orchard_sessions: OrchardSessionCache::new(),
         }
     }
 
@@ -913,6 +956,299 @@ impl CoordinatorControl for ControlService {
             error_message: String::new(),
         }))
     }
+
+    // ─── Orchard RPCs ───────────────────────────────────────────
+
+    async fn get_orchard_vault_address(
+        &self,
+        _request: Request<GetOrchardVaultAddressRequest>,
+    ) -> Result<Response<GetOrchardVaultAddressResponse>, Status> {
+        let orchard = self.orchard.as_ref().ok_or_else(|| {
+            Status::failed_precondition("orchard runtime not initialised on this coordinator")
+        })?;
+        let raw43 = orchard.vault_payment_address.to_raw_address_bytes();
+        let bech32_addr = encode_orchard_bech32m(&orchard.network, &raw43)
+            .map_err(|e| Status::internal(format!("orchard bech32m encode: {e}")))?;
+        Ok(Response::new(GetOrchardVaultAddressResponse {
+            success: true,
+            payment_address_bech32: bech32_addr,
+            payment_address_raw: raw43.to_vec(),
+            diversifier: orchard.diversifier.as_array().to_vec(),
+            network: orchard.network.clone(),
+            error_message: String::new(),
+        }))
+    }
+
+    async fn get_user_orchard_address(
+        &self,
+        request: Request<GetUserOrchardAddressRequest>,
+    ) -> Result<Response<GetUserOrchardAddressResponse>, Status> {
+        let req = request.into_inner();
+        let orchard = self.orchard.as_ref().ok_or_else(|| {
+            Status::failed_precondition("orchard runtime not initialised on this coordinator")
+        })?;
+        let tenant = arr32(&req.tenant_program_id, "tenant_program_id")?;
+        let user = arr32(&req.user_pubkey, "user_pubkey")?;
+        let (div, addr) = crate::orchard::diversifier::derive_user_payment_address(
+            &orchard.vault_fvk,
+            &tenant,
+            &user,
+        );
+        let raw43 = addr.to_raw_address_bytes();
+        let bech32_addr = encode_orchard_bech32m(&orchard.network, &raw43)
+            .map_err(|e| Status::internal(format!("orchard bech32m encode: {e}")))?;
+        Ok(Response::new(GetUserOrchardAddressResponse {
+            success: true,
+            payment_address_bech32: bech32_addr,
+            payment_address_raw: raw43.to_vec(),
+            diversifier: div.as_array().to_vec(),
+            network: orchard.network.clone(),
+            error_message: String::new(),
+        }))
+    }
+
+    async fn get_user_orchard_balance(
+        &self,
+        request: Request<GetUserOrchardBalanceRequest>,
+    ) -> Result<Response<GetUserOrchardBalanceResponse>, Status> {
+        let req = request.into_inner();
+        let orchard = self.orchard.as_ref().ok_or_else(|| {
+            Status::failed_precondition("orchard runtime not initialised on this coordinator")
+        })?;
+        let tenant = arr32(&req.tenant_program_id, "tenant_program_id")?;
+        let user = arr32(&req.user_pubkey, "user_pubkey")?;
+        let (div, _) = crate::orchard::diversifier::derive_user_payment_address(
+            &orchard.vault_fvk,
+            &tenant,
+            &user,
+        );
+        let div_bytes = *div.as_array();
+        let state = orchard.scanner.state.read().await;
+        let unspent_zat = state.unspent_balance_for_diversifier(&div_bytes);
+        let note_count = state.unspent_notes_for_diversifier(&div_bytes).len() as u32;
+        let last_seen_height = state.last_seen_height;
+        Ok(Response::new(GetUserOrchardBalanceResponse {
+            success: true,
+            unspent_zat,
+            note_count,
+            last_seen_height,
+            error_message: String::new(),
+        }))
+    }
+
+    async fn prepare_user_orchard_spend(
+        &self,
+        request: Request<PrepareUserOrchardSpendRequest>,
+    ) -> Result<Response<PrepareOrchardSpendResponse>, Status> {
+        let req = request.into_inner();
+        let orchard = self
+            .orchard
+            .as_ref()
+            .ok_or_else(|| {
+                Status::failed_precondition("orchard runtime not initialised on this coordinator")
+            })?
+            .clone();
+        let vault = arr32(&req.vault, "vault")?;
+        let path_hash = arr32(&req.derivation_path_hash, "derivation_path_hash")?;
+        let tenant = arr32(&req.tenant_program_id, "tenant_program_id")?;
+        let user = arr32(&req.user_pubkey, "user_pubkey")?;
+        if req.recipient_payment_address_raw.len() != 43 {
+            return Err(Status::invalid_argument(
+                "recipient_payment_address_raw must be 43 bytes",
+            ));
+        }
+        let mut recipient_raw = [0u8; 43];
+        recipient_raw.copy_from_slice(&req.recipient_payment_address_raw);
+        let recipient = orchard::Address::from_raw_address_bytes(&recipient_raw)
+            .into_option()
+            .ok_or_else(|| {
+                Status::invalid_argument("recipient_payment_address_raw rejected by orchard")
+            })?;
+
+        let (div, user_payment_address) = crate::orchard::diversifier::derive_user_payment_address(
+            &orchard.vault_fvk,
+            &tenant,
+            &user,
+        );
+        let needed = req
+            .amount_zat
+            .checked_add(req.fee_zat)
+            .ok_or_else(|| Status::invalid_argument("amount + fee overflow"))?;
+        let pick = orchard
+            .scanner
+            .pick_note_for_spend_by_diversifier(div.as_array(), needed)
+            .await
+            .ok_or_else(|| {
+                Status::failed_precondition(format!(
+                    "no unspent orchard note ≥ {} zat at user's diversifier",
+                    needed
+                ))
+            })?;
+        let (note, _position, merkle_path, anchor_height, anchor_root) = pick;
+        let anchor = orchard::Anchor::from_bytes(anchor_root)
+            .into_option()
+            .ok_or_else(|| Status::internal("anchor root not a valid pallas::Base"))?;
+
+        let inputs = PrepareOrchardSpendInputs {
+            vault_fvk: orchard.vault_fvk.clone(),
+            vault_payment_address: user_payment_address,
+            note,
+            merkle_path: merkle_path.into(),
+            anchor,
+            recipient,
+            amount_zat: req.amount_zat,
+            fee_zat: req.fee_zat,
+            anchor_height: anchor_height as u32,
+            branch_id: zcash_protocol::consensus::BranchId::Nu6_1,
+            vault_pda: vault,
+            derivation_path_hash: path_hash,
+        };
+        match prepare_orchard_spend(orchard.prover.clone(), &self.orchard_sessions, inputs).await
+        {
+            Ok((session_id, sighash, anchor_h)) => {
+                Ok(Response::new(PrepareOrchardSpendResponse {
+                    success: true,
+                    sighash_to_sign: sighash.to_vec(),
+                    session_id: session_id.0.to_vec(),
+                    anchor_height: anchor_h as u64,
+                    error_message: String::new(),
+                }))
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "orchard prepare (user) failed");
+                Ok(Response::new(PrepareOrchardSpendResponse {
+                    success: false,
+                    sighash_to_sign: Vec::new(),
+                    session_id: Vec::new(),
+                    anchor_height: 0,
+                    error_message: format!("{e:#}"),
+                }))
+            }
+        }
+    }
+
+    async fn run_orchard_signing_round(
+        &self,
+        request: Request<RunOrchardSigningRoundRequest>,
+    ) -> Result<Response<RunOrchardSigningRoundResponse>, Status> {
+        let req = request.into_inner();
+        let orchard = self
+            .orchard
+            .as_ref()
+            .ok_or_else(|| {
+                Status::failed_precondition("orchard runtime not initialised on this coordinator")
+            })?
+            .clone();
+        if req.session_id.len() != 16 {
+            return Err(Status::invalid_argument("session_id must be 16 bytes"));
+        }
+        let mut sid_bytes = [0u8; 16];
+        sid_bytes.copy_from_slice(&req.session_id);
+        let session_id = OrchardSessionId(sid_bytes);
+
+        let inputs = OrchardSessionRunInputs {
+            session_id,
+            participating_bitmask: req.participating_bitmask as u8,
+            operator_endpoints: &self.operator_endpoints,
+            pubkey_package: &orchard.pubkey_package,
+        };
+        match run_orchard_signing_round_for_session(&self.orchard_sessions, inputs).await {
+            Ok(out) => {
+                // Re-derive a 32-byte round_id label for the response.
+                // The on-chain attestation phase for orchard mirrors
+                // sapling and lives in the e2e harness (Phase 6).
+                let mut round_id = [0u8; 32];
+                round_id.copy_from_slice(&out.sighash);
+                Ok(Response::new(RunOrchardSigningRoundResponse {
+                    success: true,
+                    round_id: round_id.to_vec(),
+                    final_signature: out.signature.to_vec(),
+                    attestations: Vec::new(),
+                    raw_tx: out.raw_tx,
+                    txid: out.txid.to_vec(),
+                    error_message: String::new(),
+                }))
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "orchard FROST round failed");
+                Ok(Response::new(RunOrchardSigningRoundResponse {
+                    success: false,
+                    round_id: Vec::new(),
+                    final_signature: Vec::new(),
+                    attestations: Vec::new(),
+                    raw_tx: Vec::new(),
+                    txid: Vec::new(),
+                    error_message: format!("{e:#}"),
+                }))
+            }
+        }
+    }
+
+    async fn broadcast_orchard_tx(
+        &self,
+        request: Request<BroadcastOrchardTxRequest>,
+    ) -> Result<Response<BroadcastOrchardTxResponse>, Status> {
+        let orchard = self.orchard.as_ref().ok_or_else(|| {
+            Status::failed_precondition("orchard runtime not initialised on this coordinator")
+        })?;
+        let raw_tx = request.into_inner().raw_tx;
+        if raw_tx.is_empty() {
+            return Ok(Response::new(BroadcastOrchardTxResponse {
+                success: false,
+                txid: Vec::new(),
+                lwd_error_code: 0,
+                error_message: "raw_tx is empty".into(),
+            }));
+        }
+
+        let txid = match zcash_primitives::transaction::Transaction::read(
+            &raw_tx[..],
+            zcash_protocol::consensus::BranchId::Nu6_1,
+        ) {
+            Ok(tx) => tx.txid().as_ref().to_vec(),
+            Err(e) => {
+                return Ok(Response::new(BroadcastOrchardTxResponse {
+                    success: false,
+                    txid: Vec::new(),
+                    lwd_error_code: 0,
+                    error_message: format!("raw_tx parse failed: {e}"),
+                }));
+            }
+        };
+
+        let mut lwd = match crate::sapling::lwd_subscribe::LwdClient::connect(&orchard.lwd_url).await {
+            Ok(c) => c,
+            Err(e) => {
+                return Ok(Response::new(BroadcastOrchardTxResponse {
+                    success: false,
+                    txid,
+                    lwd_error_code: 0,
+                    error_message: format!("connect lwd: {e:#}"),
+                }));
+            }
+        };
+
+        match lwd.send_transaction(raw_tx).await {
+            Ok(0) => Ok(Response::new(BroadcastOrchardTxResponse {
+                success: true,
+                txid,
+                lwd_error_code: 0,
+                error_message: String::new(),
+            })),
+            Ok(code) => Ok(Response::new(BroadcastOrchardTxResponse {
+                success: false,
+                txid,
+                lwd_error_code: code,
+                error_message: format!("lwd rejected orchard tx with error code {code}"),
+            })),
+            Err(e) => Ok(Response::new(BroadcastOrchardTxResponse {
+                success: false,
+                txid,
+                lwd_error_code: 0,
+                error_message: format!("lwd send_transaction (orchard): {e:#}"),
+            })),
+        }
+    }
 }
 
 impl ControlService {
@@ -1039,6 +1375,21 @@ fn compute_tweaked_ecdsa_pubkey(
     Ok(out)
 }
 
+
+/// Bech32m-encode an Orchard raw payment address (43 bytes) under one
+/// of the per-network HRPs. Not a canonical Unified Address (which uses
+/// f4jumble + UA wrappers via the `zcash_address` crate) — SDK consumers
+/// decode this with the off-the-shelf `bech32` library.
+fn encode_orchard_bech32m(network: &str, raw43: &[u8; 43]) -> Result<String, String> {
+    let hrp_str = match network {
+        "mainnet" => "uorchardmain",
+        "testnet" => "uorchardtest",
+        "regtest" => "uorchardreg",
+        other => return Err(format!("unknown orchard network '{other}'")),
+    };
+    let hrp = bech32::Hrp::parse(hrp_str).map_err(|e| format!("hrp parse: {e}"))?;
+    bech32::encode::<bech32::Bech32m>(hrp, raw43).map_err(|e| format!("bech32m encode: {e}"))
+}
 
 fn bitmask_to_bools(byte: u8) -> [bool; 7] {
     let mut out = [false; 7];

@@ -416,6 +416,8 @@ services:
       CAUSEWAY_SAPLING_SPEND_PARAMS: /var/causeway/sapling-params/sapling-spend.params
       CAUSEWAY_SAPLING_OUTPUT_PARAMS: /var/causeway/sapling-params/sapling-output.params
       CAUSEWAY_SAPLING_VAULT_FVK_PATH: /var/causeway/sapling-vault-fvk.json
+      CAUSEWAY_ORCHARD_PUBLIC_KEY_PATH: /var/causeway/orchard-public-key-package.hex
+      CAUSEWAY_ORCHARD_VAULT_FVK_PATH: /var/causeway/orchard-vault-fvk.json
       CAUSEWAY_LIGHTWALLETD_URL: https://zec.rocks:443
       CAUSEWAY_SAPLING_SCANNER_START_HEIGHT: "3337180"
       CAUSEWAY_COORDINATOR_DB: postgres://causeway:causeway_dev@postgres:5432/causeway_coordinator
@@ -428,6 +430,9 @@ services:
       - ./bootstrap-mainnet/sapling-public-key-package.json:/var/causeway/sapling-public-key-package.json:ro
       - ./bootstrap-mainnet/sapling-vault-fvk.json:/var/causeway/sapling-vault-fvk.json:ro
       - ./bootstrap/sapling-params:/var/causeway/sapling-params:ro
+      - ./bootstrap/orchard-public-key-package.hex:/var/causeway/orchard-public-key-package.hex:ro
+      - ./bootstrap/orchard-public-key-package.json:/var/causeway/orchard-public-key-package.json:ro
+      - ./bootstrap/orchard-vault-fvk.json:/var/causeway/orchard-vault-fvk.json:ro
     ports:
       - "50090:50090"
 
@@ -456,6 +461,8 @@ services:
       CAUSEWAY_SAPLING_SPEND_PARAMS: /var/causeway/sapling-params/sapling-spend.params
       CAUSEWAY_SAPLING_OUTPUT_PARAMS: /var/causeway/sapling-params/sapling-output.params
       CAUSEWAY_SAPLING_VAULT_FVK_PATH: /var/causeway/sapling-vault-fvk.json
+      CAUSEWAY_ORCHARD_PUBLIC_KEY_PATH: /var/causeway/orchard-public-key-package.hex
+      CAUSEWAY_ORCHARD_VAULT_FVK_PATH: /var/causeway/orchard-vault-fvk.json
       CAUSEWAY_LIGHTWALLETD_URL: https://zec.rocks:443
       CAUSEWAY_SAPLING_SCANNER_START_HEIGHT: "3337180"
       CAUSEWAY_COORDINATOR_DB: postgres://causeway:causeway_dev@postgres:5432/causeway_coordinator
@@ -468,6 +475,9 @@ services:
       - ./bootstrap-mainnet/sapling-public-key-package.json:/var/causeway/sapling-public-key-package.json:ro
       - ./bootstrap-mainnet/sapling-vault-fvk.json:/var/causeway/sapling-vault-fvk.json:ro
       - ./bootstrap/sapling-params:/var/causeway/sapling-params:ro
+      - ./bootstrap/orchard-public-key-package.hex:/var/causeway/orchard-public-key-package.hex:ro
+      - ./bootstrap/orchard-public-key-package.json:/var/causeway/orchard-public-key-package.json:ro
+      - ./bootstrap/orchard-vault-fvk.json:/var/causeway/orchard-vault-fvk.json:ro
     ports:
       - "50091:50091"
 

@@ -124,6 +124,31 @@ enum Cmd {
         #[arg(long, default_value = "regtest")]
         network: String,
     },
+    /// Generate per-operator FROST-RedPallas shares for an Orchard
+    /// vault, anchored to a FullViewingKey derived from the FROST
+    /// group public key via the `(ak, nk, rivk)` rejection-sampling
+    /// pattern. Writes shares + pkp + vault FVK json.
+    BootstrapOperatorsOrchard {
+        #[arg(long, default_value = "./bootstrap")]
+        output_dir: std::path::PathBuf,
+        /// `regtest` (default) | `testnet` | `mainnet`. Controls the
+        /// bech32m hrp (uorchard{reg,test,main}) and the `network`
+        /// field in the generated FVK json.
+        #[arg(long, default_value = "regtest")]
+        network: String,
+    },
+    /// Print the per-user Orchard payment address derived from the
+    /// vault FVK + the per-(tenant, user) diversifier. Reads
+    /// `<bootstrap_dir>/orchard-vault-fvk.json` and
+    /// `tenant-program-id.bs58` (or `CAUSEWAY_TENANT_PROGRAM_ID_BS58`).
+    OpenVaultOrchard {
+        #[arg(long, default_value = "./bootstrap")]
+        bootstrap_dir: std::path::PathBuf,
+        #[arg(long, default_value = "regtest")]
+        network: String,
+        #[arg(long)]
+        user_pubkey: String,
+    },
     /// Drive a signing round through the coordinator and print the
     /// resulting BIP-340 signature. Requires the coordinator daemon to
     /// be reachable at `--coordinator`.
@@ -199,6 +224,18 @@ enum Cmd {
     /// `bootstrap/sapling-public-key-package.hex` for the FROST-RedJubjub
     /// group public key.
     InitVaultSapling {
+        #[arg(long, default_value_t = 1)]
+        epoch: u32,
+        #[arg(long, default_value = "./bootstrap/payer.json")]
+        payer: std::path::PathBuf,
+        #[arg(long, default_value = "./bootstrap")]
+        bootstrap_dir: std::path::PathBuf,
+    },
+    /// Submit `initialize_vault` for an Orchard vault (asset=Orchard).
+    /// Reads `bootstrap/roster.json` for the operator identity set and
+    /// `bootstrap/orchard-public-key-package.hex` for the FROST-RedPallas
+    /// group public key.
+    InitVaultOrchard {
         #[arg(long, default_value_t = 1)]
         epoch: u32,
         #[arg(long, default_value = "./bootstrap/payer.json")]
@@ -618,6 +655,12 @@ async fn main() -> Result<()> {
         Cmd::BootstrapOperatorsSapling { output_dir, network } => {
             commands::bootstrap_operators_sapling::run(&output_dir, &network)?;
         }
+        Cmd::BootstrapOperatorsOrchard { output_dir, network } => {
+            commands::bootstrap_operators_orchard::run(&output_dir, &network)?;
+        }
+        Cmd::OpenVaultOrchard { bootstrap_dir, network, user_pubkey } => {
+            commands::open_vault_orchard::run(&bootstrap_dir, &network, &user_pubkey)?;
+        }
         Cmd::CoordinateSign { path, bitmask, sighash, coordinator, verify_bootstrap_dir } => {
             commands::coordinate_sign::run(
                 &coordinator,
@@ -657,6 +700,17 @@ async fn main() -> Result<()> {
         Cmd::InitVaultSapling { epoch, payer, bootstrap_dir } => {
             let rpc = solana_rpc::SolanaRpc::new(&cfg.solana_rpc_url);
             commands::init_vault_sapling::run(
+                &rpc,
+                &cfg.solana_rpc_url,
+                &payer,
+                &bootstrap_dir,
+                epoch,
+            )
+            .await?;
+        }
+        Cmd::InitVaultOrchard { epoch, payer, bootstrap_dir } => {
+            let rpc = solana_rpc::SolanaRpc::new(&cfg.solana_rpc_url);
+            commands::init_vault_orchard::run(
                 &rpc,
                 &cfg.solana_rpc_url,
                 &payer,

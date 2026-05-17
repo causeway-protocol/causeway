@@ -159,13 +159,72 @@ async fn main() -> Result<()> {
         }
     };
 
-    let svc = ControlService::new(
+    // Orchard runtime: vault FVK + orchard FROST PublicKeyPackage +
+    // Halo 2 ProvingKey + scanner. Optional — coordinator boots fine
+    // without it. Gated on the orchard-vault-fvk.json + orchard pkp
+    // files being present.
+    let orchard_runtime = match (
+        std::env::var("CAUSEWAY_ORCHARD_VAULT_FVK_PATH").ok(),
+        std::env::var("CAUSEWAY_ORCHARD_PUBLIC_KEY_PATH").ok(),
+    ) {
+        (Some(fvk), Some(pkp))
+            if std::path::Path::new(&fvk).exists()
+                && std::fs::metadata(&fvk).map(|m| m.len() > 2).unwrap_or(false)
+                && std::path::Path::new(&pkp).exists()
+                && std::fs::metadata(&pkp).map(|m| m.len() > 2).unwrap_or(false) =>
+        {
+            let pkp_json = std::path::Path::new(&pkp).with_extension("json");
+            tracing::info!(
+                fvk = %fvk,
+                pkp = %pkp_json.display(),
+                "loading orchard runtime (Halo 2 ProvingKey build ~50s)"
+            );
+            let lwd_url = std::env::var("CAUSEWAY_LIGHTWALLETD_URL")
+                .unwrap_or_else(|_| "http://lightwalletd:9067".into());
+            match causeway_coordinator::orchard::state::OrchardRuntimeState::load_from_disk(
+                std::path::Path::new(&fvk),
+                &pkp_json,
+                lwd_url.clone(),
+            )
+            .await
+            {
+                Ok(state) => {
+                    let scanner_handle = state.scanner.clone();
+                    let scanner_lwd_url = lwd_url.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) =
+                            causeway_coordinator::orchard::note_scanner::run_scanner_loop(
+                                scanner_handle,
+                                scanner_lwd_url,
+                            )
+                            .await
+                        {
+                            tracing::error!(error = %e, "orchard scanner loop exited");
+                        }
+                    });
+                    tracing::info!("orchard runtime + scanner started");
+                    Some(Arc::new(state))
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "could not load orchard runtime; orchard RPC disabled");
+                    None
+                }
+            }
+        }
+        _ => {
+            tracing::info!("orchard env vars incomplete or files missing; orchard RPC disabled");
+            None
+        }
+    };
+
+    let svc = ControlService::with_orchard(
         operator_endpoints,
         Arc::new(public_key_package),
         tenant_program_id,
         eth_vault_pubkey,
         zec_vault_pubkey,
         sapling_runtime,
+        orchard_runtime,
     );
     tracing::info!(%addr, "coordinator control gRPC listening (gRPC + gRPC-Web)");
     // tonic_web::enable wraps the service so browser callers (gRPC-Web
