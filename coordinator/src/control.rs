@@ -1102,6 +1102,8 @@ impl CoordinatorControl for ControlService {
             branch_id: zcash_protocol::consensus::BranchId::Nu6_1,
             vault_pda: vault,
             derivation_path_hash: path_hash,
+            scanner: &orchard.scanner,
+            prover_pool: orchard.prover_pool.clone(),
         };
         match prepare_orchard_spend(orchard.prover.clone(), &self.orchard_sessions, inputs).await
         {
@@ -1151,6 +1153,7 @@ impl CoordinatorControl for ControlService {
             participating_bitmask: req.participating_bitmask as u8,
             operator_endpoints: &self.operator_endpoints,
             pubkey_package: &orchard.pubkey_package,
+            scanner: &orchard.scanner,
         };
         match run_orchard_signing_round_for_session(&self.orchard_sessions, inputs).await {
             Ok(out) => {

@@ -27,9 +27,8 @@ use causeway_reddsa::{orchard as reddsa_orchard, orchard_share::OrchardShareFile
 use ff::{Field, PrimeField};
 use orchard::keys::{Diversifier, FullViewingKey, Scope};
 use pasta_curves::pallas;
-use rand::{thread_rng, RngCore};
-use rand_core::SeedableRng;
-use rand_xorshift::XorShiftRng;
+use rand::rngs::OsRng;
+use rand::thread_rng;
 use reddsa::frost::redpallas::keys;
 use serde::Serialize;
 
@@ -103,14 +102,15 @@ pub fn run(output_dir: &Path, network: &str) -> Result<()> {
             .collect::<Result<_>>()?;
         let ak_bytes: [u8; 32] = pubkey_package.group_public().serialize();
 
-        let mut seed = [0u8; 16];
-        sys_rng.fill_bytes(&mut seed);
-        let mut xrng = XorShiftRng::from_seed(seed);
+        // (nk, rivk) are the nullifier-deriving key and IVK randomizer of
+        // the vault FVK. Sample them from OsRng directly — XorShift seeded
+        // from 16 bytes would reduce key-material strength to 128 bits.
+        let mut key_rng = OsRng;
         for _ in 0..MAX_INNER_ATTEMPTS {
             let mut bytes = [0u8; 96];
             bytes[..32].copy_from_slice(&ak_bytes);
-            bytes[32..64].copy_from_slice(&pallas::Base::random(&mut xrng).to_repr());
-            bytes[64..96].copy_from_slice(&pallas::Scalar::random(&mut xrng).to_repr());
+            bytes[32..64].copy_from_slice(&pallas::Base::random(&mut key_rng).to_repr());
+            bytes[64..96].copy_from_slice(&pallas::Scalar::random(&mut key_rng).to_repr());
             if let Some(v) = FullViewingKey::from_bytes(&bytes) {
                 let mut nk_bytes = [0u8; 32];
                 nk_bytes.copy_from_slice(&bytes[32..64]);

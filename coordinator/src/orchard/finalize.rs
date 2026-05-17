@@ -2,10 +2,12 @@
 //! transaction.
 //!
 //! Pipeline post-FROST (matches the spike's test 23):
-//!   1. `pczt.actions_mut()[0].apply_signature(sighash, sig)` — splices
-//!      the 64-byte aggregated FROST-RedPallas signature into the
-//!      Action's `spend_auth_sig` slot. Internally validates `rk.verify`
-//!      so a bad sig fails fast.
+//!   1. `pczt.actions_mut()[spend_action_index].apply_signature(sighash, sig)`
+//!      — splices the 64-byte aggregated FROST-RedPallas signature into the
+//!      Action's `spend_auth_sig` slot. `spend_action_index` comes from
+//!      `BundleMetadata::spend_action_index(0)` — NOT zero in general,
+//!      because orchard pads + shuffles bundles for indistinguishability.
+//!      Internally validates `rk.verify` so a bad sig fails fast.
 //!   2. `Bundle::extract::<ZatBalance>()` → `Bundle<Unbound, ZatBalance>`.
 //!   3. `apply_binding_signature(sighash, rng)` → `Bundle<Authorized>`.
 //!   4. `TransactionData::from_parts(V5, Nu6, …).freeze()` → broadcastable

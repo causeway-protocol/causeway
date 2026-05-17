@@ -44,6 +44,23 @@ struct OrchardVaultFvkJson {
     network: String,
 }
 
+/// Maximum blocks the anchor selected for a spend can lag behind scanner
+/// tip. Orchard consensus accepts roots from the last 100 blocks
+/// (`zcash_protocol::consensus::MAX_NOTE_COMMITMENT_TREE_AGE`); we cap
+/// at 80 to leave room for: FROST round (~30s), lwd send_transaction
+/// (~1s), and zcashd mempool acceptance + first-block inclusion
+/// (~75-150s). At 75s/block, 20 blocks of margin = ~25 minutes — enough
+/// to absorb a momentarily-slow operator without losing the session.
+///
+/// Enforced at Prepare (control handler before spawn_blocking prove)
+/// and at Run (re-checked from the cached `OrchardSession.anchor_height`).
+pub const MAX_ANCHOR_AGE_BLOCKS: u64 = 80;
+
+/// Concurrency cap on Halo 2 prove tasks. Each prove ~12s release and
+/// ~400 MB peak heap; 4 simultaneous proves ≈ 1.6 GB and keeps the
+/// blocking pool free for tokio's other tenants.
+pub const PROVER_PERMITS: usize = 4;
+
 pub struct OrchardRuntimeState {
     pub vault_fvk: FullViewingKey,
     pub vault_payment_address: OrchardAddress,
@@ -53,6 +70,7 @@ pub struct OrchardRuntimeState {
     pub pubkey_package: reddsa_orchard::PublicKeyPackage,
     pub scanner: OrchardScannerHandle,
     pub prover: Arc<OrchardProverHost>,
+    pub prover_pool: Arc<crate::orchard::prover::OrchardProverPool>,
     pub network: String,
     pub lwd_url: String,
 }
@@ -124,6 +142,9 @@ impl OrchardRuntimeState {
         let pubkey_package = PublicKeyPackage::new(signer_pubkeys, group_public);
 
         let prover = Arc::new(OrchardProverHost::build().await?);
+        let prover_pool = Arc::new(crate::orchard::prover::OrchardProverPool::new(
+            PROVER_PERMITS,
+        ));
 
         let ivk = vault_fvk.to_ivk(Scope::External);
         let scanner = OrchardScannerHandle::new(ivk, vault_fvk.clone());
@@ -138,6 +159,7 @@ impl OrchardRuntimeState {
             pubkey_package,
             scanner,
             prover,
+            prover_pool,
             network: fvk_json.network,
             lwd_url,
         })
