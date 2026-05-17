@@ -11,9 +11,13 @@
 //!   6. (deferred) `Bundle::create_proof(&pk, rng)` — heavy ~12s Halo 2
 //!   7. (deferred) `finalize_io(sighash, rng)`
 //!   8. (deferred) FROST round produces 64-byte spend-auth sig
-//!   9. (deferred) `actions_mut()[0].apply_signature(sighash, sig)`
+//!   9. (deferred) `actions_mut()[spend_action_index].apply_signature(sighash, sig)`
+//!      — `spend_action_index` comes from `BundleMetadata::spend_action_index(0)`;
+//!      orchard pads + shuffles bundles for indistinguishability, so the real
+//!      spend is NOT always at action[0]. Hard-coding [0] silently fails with
+//!      `InvalidExternalSignature`.
 //!   10. (deferred) `extract::<ZatBalance>().apply_binding_signature(sighash, rng)`
-//!   11. (deferred) `TransactionData::from_parts(V5, Nu6, ...).freeze()`
+//!   11. (deferred) `TransactionData::from_parts(V5, Nu6_1, ...).freeze()`
 //!
 //! This module owns steps 1–4. Steps 5–11 live in `sighash.rs`,
 //! `finalize.rs`, and `spend.rs`.
@@ -60,7 +64,17 @@ pub struct UnsignedOrchardBundle {
 /// Halo 2 prove + ZIP-244 sighash live in `spend.rs` since they need
 /// the prover host + the request context.
 pub fn build_unsigned_pczt(inputs: BuildSpendInputs<'_>) -> Result<UnsignedOrchardBundle> {
-    if inputs.amount_zat + inputs.fee_zat > inputs.note.value().inner() {
+    let total = inputs
+        .amount_zat
+        .checked_add(inputs.fee_zat)
+        .ok_or_else(|| {
+            anyhow!(
+                "amount + fee overflows u64: {} + {}",
+                inputs.amount_zat,
+                inputs.fee_zat
+            )
+        })?;
+    if total > inputs.note.value().inner() {
         return Err(anyhow!(
             "amount + fee exceeds note value: {} + {} > {}",
             inputs.amount_zat,

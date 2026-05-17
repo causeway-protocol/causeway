@@ -32,10 +32,12 @@ use zcash_protocol::consensus::BranchId;
 
 use crate::orchard::builder::{self, BuildSpendInputs, UnsignedOrchardBundle};
 use crate::orchard::finalize::{apply_signature, extract_and_freeze, FinalisedOrchardTx};
-use crate::orchard::prover::OrchardProverHost;
+use crate::orchard::note_scanner::OrchardScannerHandle;
+use crate::orchard::prover::{OrchardProverHost, OrchardProverPool};
 use crate::orchard::round::{run_orchard_round, OrchardRoundInputs};
 use crate::orchard::session::{OrchardSession, OrchardSessionCache, OrchardSessionId};
 use crate::orchard::sighash::compute_shielded_sighash;
+use crate::orchard::state::MAX_ANCHOR_AGE_BLOCKS;
 
 pub struct ShieldedOrchardSpendInputs<'a> {
     pub vault_fvk: FullViewingKey,
@@ -50,6 +52,10 @@ pub struct ShieldedOrchardSpendInputs<'a> {
     pub operator_endpoints: &'a [String; 7],
     pub anchor_height: u32,
     pub branch_id: BranchId,
+    /// Scanner handle for re-checking anchor freshness at Run time.
+    pub scanner: &'a OrchardScannerHandle,
+    /// Bounded Halo 2 prove concurrency.
+    pub prover_pool: Arc<OrchardProverPool>,
 }
 
 pub struct ShieldedOrchardSpendOutput {
@@ -65,6 +71,7 @@ pub async fn build_threshold_signed_orchard_spend(
     prover: Arc<OrchardProverHost>,
     inputs: ShieldedOrchardSpendInputs<'_>,
 ) -> Result<ShieldedOrchardSpendOutput> {
+    check_anchor_freshness(inputs.scanner, inputs.anchor_height, "build (single-shot)").await?;
     let expiry_height = inputs.anchor_height + 40;
 
     // ---- Build unsigned PCZT bundle ----
@@ -84,6 +91,13 @@ pub async fn build_threshold_signed_orchard_spend(
     let spend_action_index = unsigned.spend_action_index;
 
     // ---- Halo 2 prove (blocking pool, ~12s release) ----
+    let _permit = inputs
+        .prover_pool
+        .semaphore
+        .clone()
+        .acquire_owned()
+        .await
+        .context("acquire orchard prover permit (single-shot)")?;
     let prover_arc = prover.clone();
     let pczt = tokio::task::spawn_blocking(move || -> Result<PcztBundle> {
         let mut sys_rng = OsRng;
@@ -94,6 +108,7 @@ pub async fn build_threshold_signed_orchard_spend(
     .await
     .context("spawn_blocking join")??;
     let mut pczt = pczt;
+    drop(_permit);
 
     // ---- ZIP-244 v5 shielded sighash (BEFORE finalize_io) ----
     let sighash_bytes = compute_shielded_sighash(&pczt, inputs.branch_id, expiry_height)?;
@@ -132,7 +147,7 @@ pub async fn build_threshold_signed_orchard_spend(
 /// Phase 1 of the two-phase flow. Builds PCZT, runs Halo 2 prove,
 /// computes ZIP-244 sighash, finalize_io, stashes in cache. Returns
 /// `(session_id, sighash, anchor_height)`.
-pub struct PrepareOrchardSpendInputs {
+pub struct PrepareOrchardSpendInputs<'a> {
     pub vault_fvk: FullViewingKey,
     pub vault_payment_address: OrchardAddress,
     pub note: Note,
@@ -145,13 +160,16 @@ pub struct PrepareOrchardSpendInputs {
     pub branch_id: BranchId,
     pub vault_pda: [u8; 32],
     pub derivation_path_hash: [u8; 32],
+    pub scanner: &'a OrchardScannerHandle,
+    pub prover_pool: Arc<OrchardProverPool>,
 }
 
 pub async fn prepare_orchard_spend(
     prover: Arc<OrchardProverHost>,
     cache: &OrchardSessionCache,
-    inputs: PrepareOrchardSpendInputs,
+    inputs: PrepareOrchardSpendInputs<'_>,
 ) -> Result<(OrchardSessionId, [u8; 32], u32)> {
+    check_anchor_freshness(inputs.scanner, inputs.anchor_height, "prepare").await?;
     let expiry_height = inputs.anchor_height + 40;
 
     let unsigned = builder::build_unsigned_pczt(BuildSpendInputs {
@@ -169,6 +187,13 @@ pub async fn prepare_orchard_spend(
     let mut pczt = unsigned.pczt;
     let spend_action_index = unsigned.spend_action_index;
 
+    let _permit = inputs
+        .prover_pool
+        .semaphore
+        .clone()
+        .acquire_owned()
+        .await
+        .context("acquire orchard prover permit (prepare)")?;
     let prover_arc = prover.clone();
     let pczt = tokio::task::spawn_blocking(move || -> Result<PcztBundle> {
         let mut sys_rng = OsRng;
@@ -179,6 +204,7 @@ pub async fn prepare_orchard_spend(
     .await
     .context("spawn_blocking join")??;
     let mut pczt = pczt;
+    drop(_permit);
 
     let sighash_bytes = compute_shielded_sighash(&pczt, inputs.branch_id, expiry_height)?;
     let mut rng = OsRng;
@@ -208,6 +234,11 @@ pub struct OrchardSessionRunInputs<'a> {
     pub participating_bitmask: u8,
     pub operator_endpoints: &'a [String; 7],
     pub pubkey_package: &'a causeway_reddsa::orchard::PublicKeyPackage,
+    /// Scanner handle for re-checking anchor freshness after the
+    /// prepare→run delay. Orchard accepts roots from the last 100
+    /// blocks; if the scanner has moved beyond that window we must
+    /// refuse rather than emit a transaction that consensus rejects.
+    pub scanner: &'a OrchardScannerHandle,
 }
 
 pub struct OrchardSessionRunOutput {
@@ -227,6 +258,7 @@ pub async fn run_signing_round_for_session(
         .take(inputs.session_id)
         .await
         .ok_or_else(|| anyhow!("orchard session id unknown or expired"))?;
+    check_anchor_freshness(inputs.scanner, session.anchor_height, "run").await?;
     let mut pczt = session.pczt_bundle;
     let sighash_bytes = session.sighash_bytes;
     let spend_action_index = session.spend_action_index;
@@ -273,6 +305,38 @@ fn extract_alpha_bytes(pczt: &PcztBundle, spend_action_index: usize) -> Result<[
         .copied()
         .ok_or_else(|| anyhow!("orchard PCZT spend missing alpha at index {spend_action_index}"))?;
     Ok(alpha.to_repr())
+}
+
+/// Refuse the spend if `anchor_height` lags scanner tip by more than
+/// [`MAX_ANCHOR_AGE_BLOCKS`]. Called at three points: build (single-shot),
+/// prepare (two-phase phase 1), and run (two-phase phase 2 — re-check
+/// because the operator round can take 30+s and the scanner may have
+/// advanced).
+///
+/// `phase` is the label that lands in the error message so callers can
+/// distinguish "anchor was stale on arrival" from "anchor went stale
+/// while we were preparing/signing".
+async fn check_anchor_freshness(
+    scanner: &OrchardScannerHandle,
+    anchor_height: u32,
+    phase: &'static str,
+) -> Result<()> {
+    let tip = scanner.tip_height().await;
+    let anchor = anchor_height as u64;
+    if tip < anchor {
+        // Anchor newer than tip means the scanner is behind the height
+        // the anchor was sampled at — that's a "different reader saw a
+        // newer block" situation. Don't refuse; let consensus check
+        // catch it if it's genuinely wrong.
+        return Ok(());
+    }
+    let lag = tip - anchor;
+    if lag > MAX_ANCHOR_AGE_BLOCKS {
+        return Err(anyhow!(
+            "orchard anchor stale at {phase}: anchor_height={anchor_height} tip={tip} lag={lag} blocks > {MAX_ANCHOR_AGE_BLOCKS} max"
+        ));
+    }
+    Ok(())
 }
 
 // Suppress dead-code warning for the witness-tree type used in the

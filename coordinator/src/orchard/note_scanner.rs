@@ -112,6 +112,14 @@ impl OrchardScannerHandle {
         }
     }
 
+    /// Latest block height the scanner has fully ingested. Used to gate
+    /// anchor staleness at Prepare + Run: orchard accepts anchors only
+    /// within `MAX_NOTE_COMMITMENT_TREE_AGE` (100) blocks of tip, so
+    /// callers refuse spends whose anchor is too far behind tip.
+    pub async fn tip_height(&self) -> u64 {
+        self.state.read().await.last_seen_height
+    }
+
     /// Snapshot one unspent note + its auth-path, by value descending.
     pub async fn pick_note_for_spend(
         &self,
@@ -139,8 +147,9 @@ impl OrchardScannerHandle {
                         position = u64::from(n.position),
                         path_root = %hex::encode(path_root_bytes),
                         anchor_root = %hex::encode(anchor.1),
-                        "pick_note_for_spend (orchard): path root ≠ anchor root"
+                        "pick_note_for_spend (orchard): path root ≠ anchor root — skipping note"
                     );
+                    continue;
                 }
                 return Some((n.note, n.position, path, anchor.0, anchor.1));
             }
@@ -176,8 +185,9 @@ impl OrchardScannerHandle {
                         position = u64::from(n.position),
                         path_root = %hex::encode(path_root_bytes),
                         anchor_root = %hex::encode(anchor.1),
-                        "pick_note_for_spend_by_diversifier (orchard): path root ≠ anchor root"
+                        "pick_note_for_spend_by_diversifier (orchard): path root ≠ anchor root — skipping note"
                     );
+                    continue;
                 }
                 return Some((n.note, n.position, path, anchor.0, anchor.1));
             }
