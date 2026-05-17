@@ -167,6 +167,18 @@ impl OrchardScannerHandle {
         for n in candidates {
             if n.note.value().inner() >= min_value_zat {
                 let path = n.witness.path()?;
+                let cmx: ExtractedNoteCommitment = n.note.commitment().into();
+                let cmx_node = MerkleHashOrchard::from_cmx(&cmx);
+                let path_root: Anchor = path.root(cmx_node).into();
+                let path_root_bytes = path_root.to_bytes();
+                if path_root_bytes != anchor.1 {
+                    tracing::error!(
+                        position = u64::from(n.position),
+                        path_root = %hex::encode(path_root_bytes),
+                        anchor_root = %hex::encode(anchor.1),
+                        "pick_note_for_spend_by_diversifier (orchard): path root ≠ anchor root"
+                    );
+                }
                 return Some((n.note, n.position, path, anchor.0, anchor.1));
             }
         }

@@ -1099,7 +1099,7 @@ impl CoordinatorControl for ControlService {
             amount_zat: req.amount_zat,
             fee_zat: req.fee_zat,
             anchor_height: anchor_height as u32,
-            branch_id: zcash_protocol::consensus::BranchId::Nu6,
+            branch_id: zcash_protocol::consensus::BranchId::Nu6_1,
             vault_pda: vault,
             derivation_path_hash: path_hash,
         };
@@ -1203,7 +1203,7 @@ impl CoordinatorControl for ControlService {
 
         let txid = match zcash_primitives::transaction::Transaction::read(
             &raw_tx[..],
-            zcash_protocol::consensus::BranchId::Nu6,
+            zcash_protocol::consensus::BranchId::Nu6_1,
         ) {
             Ok(tx) => tx.txid().as_ref().to_vec(),
             Err(e) => {
