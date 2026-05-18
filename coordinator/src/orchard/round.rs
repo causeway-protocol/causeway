@@ -28,6 +28,13 @@ pub struct OrchardRoundInputs<'a> {
     /// signature won't verify against the action's `rk` and
     /// `apply_signature` will reject with InvalidExternalSignature.
     pub alpha_bytes: [u8; 32],
+    /// 32-byte SigningRequest PDA. Operators de-duplicate concurrent
+    /// rounds for the same target by `(pda, attempt_index)`.
+    pub signing_request_pda: [u8; 32],
+    /// FROST retry attempt index. Matches the on-chain SigningRequest
+    /// `current_attempt` and the on-chain `complete_signing`
+    /// payload's attempt field.
+    pub attempt_index: u8,
 }
 
 pub struct OrchardRoundOutcome {
@@ -77,8 +84,8 @@ pub async fn run_orchard_round(inputs: OrchardRoundInputs<'_>) -> Result<Orchard
                     bytes: inputs.round_id.to_vec(),
                 }),
                 pool: Pool::Orchard as i32,
-                attempt_index: 0,
-                signing_request_pda: vec![0u8; 32],
+                attempt_index: inputs.attempt_index as u32,
+                signing_request_pda: inputs.signing_request_pda.to_vec(),
                 participating_operators_bitmask: inputs.participating_bitmask as u32,
                 sighash_to_sign: inputs.sighash_to_sign.to_vec(),
                 randomizer_bytes: randomizer_bytes.to_vec(),

@@ -27,7 +27,7 @@ pub fn ed25519_program_id() -> Pubkey {
 }
 
 /// Causeway program ID (committed in `programs/causeway/keypair.json`).
-pub const CAUSEWAY_PROGRAM_ID_BS58: &str = "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi";
+pub const CAUSEWAY_PROGRAM_ID_BS58: &str = "F3yjcupHLtAkAVfdpY9NMdxn5efFD9ThiCWxVqrgin3w";
 
 pub const PROTOCOL_CONFIG_SEED: &[u8] = b"causeway:protocol-config:v1";
 pub const VAULT_SEED: &[u8] = b"causeway:vault:v1";
@@ -35,7 +35,7 @@ pub const TENANT_AUTHORITY_SEED: &[u8] = b"causeway:tenant-authority:v1";
 pub const SIGNING_REQUEST_SEED: &[u8] = b"causeway:signing-request:v1";
 pub const TENANT_REQUEST_SEED: &[u8] = b"tenant-demo:request:v1";
 
-pub const TENANT_DEMO_PROGRAM_ID_BS58: &str = "8qbHbw2BbbTHBW1sbeqakYXVKRQM8Ne7pLK7m6CVfeR";
+pub const TENANT_DEMO_PROGRAM_ID_BS58: &str = "6dZjhd4Avpcoa8XdUjzm3or9q11vKdJnDS3hKjFjm4Hi";
 
 pub fn tenant_demo_program_id() -> Result<Pubkey> {
     TENANT_DEMO_PROGRAM_ID_BS58

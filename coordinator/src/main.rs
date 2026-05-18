@@ -179,7 +179,14 @@ async fn main() -> Result<()> {
                 pkp = %pkp_json.display(),
                 "loading orchard runtime (Halo 2 ProvingKey build ~50s)"
             );
-            let lwd_url = std::env::var("CAUSEWAY_LIGHTWALLETD_URL")
+            // Orchard scanner accepts a separate lwd URL from the
+            // Sapling scanner so deployments can park Sapling on
+            // mainnet (`zec.rocks:443`) while pinning Orchard at a
+            // regtest / testnet lwd endpoint until the mainnet
+            // backfill finishes. Falls back to the shared
+            // `CAUSEWAY_LIGHTWALLETD_URL`, then to the docker default.
+            let lwd_url = std::env::var("CAUSEWAY_ORCHARD_LIGHTWALLETD_URL")
+                .or_else(|_| std::env::var("CAUSEWAY_LIGHTWALLETD_URL"))
                 .unwrap_or_else(|_| "http://lightwalletd:9067".into());
             match causeway_coordinator::orchard::state::OrchardRuntimeState::load_from_disk(
                 std::path::Path::new(&fvk),
