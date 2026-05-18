@@ -35,6 +35,12 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 rand = "0.8"
 sqlx = { version = "0.8", features = ["runtime-tokio", "postgres", "macros", "chrono", "uuid"] }
+# Health endpoint — plain-HTTP /health on a separate port from gRPC, so
+# EasyPanel / k8s probes don't need to speak gRPC-Web. Background poller
+# uses futures::future::join_all for the operator probes.
+axum = "0.7"
+chrono = { version = "0.4", features = ["serde"] }
+futures = "0.3"
 causeway-frost-btc = { path = "../crypto/frost-btc" }
 causeway-reddsa = { path = "../crypto/reddsa-causeway" }
 frost-rerandomized = "=0.6"

@@ -90,7 +90,9 @@ async fn main() -> Result<()> {
     // Bring up the postgres pool BEFORE we accept any gRPC traffic
     // so a request that lands in the half-second between bind and
     // migration completion can't see a half-applied schema.
-    let _db_pool = causeway_coordinator::db::maybe_connect()
+    // Also handed to the health poller so /health can probe pg
+    // reachability without a separate connection.
+    let db_pool = causeway_coordinator::db::maybe_connect()
         .await
         .context("coordinator postgres init")?;
 
@@ -223,6 +225,34 @@ async fn main() -> Result<()> {
             None
         }
     };
+
+    // Spin up the /health HTTP server on a separate port. EasyPanel /
+    // k8s probes hit this with plain HTTP GET; serving them on the
+    // gRPC port would force the probe to speak gRPC-Web, which most
+    // PaaS healthcheck wiring doesn't do natively. Background poller
+    // refreshes the snapshot every 10s; the route reads cached state.
+    let health_bind = std::env::var("CAUSEWAY_HEALTH_BIND")
+        .unwrap_or_else(|_| "0.0.0.0:50091".into());
+    let health_addr: std::net::SocketAddr =
+        health_bind.parse().context("parse CAUSEWAY_HEALTH_BIND")?;
+    let orchard_branch_label = std::env::var("CAUSEWAY_ORCHARD_BRANCH_ID")
+        .unwrap_or_else(|_| "nu6_1".into());
+    let health_inputs = causeway_coordinator::health::HealthInputs {
+        operator_endpoints: operator_endpoints.clone(),
+        pg_pool: db_pool.clone(),
+        btc_group_pubkey_loaded: true, // mandatory; coordinator panics earlier without it
+        eth_vault_pubkey_loaded: eth_vault_pubkey.is_some(),
+        sapling_runtime: sapling_runtime.clone(),
+        orchard_runtime: orchard_runtime.clone(),
+        orchard_branch_id: orchard_branch_label,
+    };
+    tokio::spawn(async move {
+        if let Err(e) =
+            causeway_coordinator::health::serve(health_addr, health_inputs).await
+        {
+            tracing::error!(error = %e, "health http server exited");
+        }
+    });
 
     let svc = ControlService::with_orchard(
         operator_endpoints,
