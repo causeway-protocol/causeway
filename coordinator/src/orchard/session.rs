@@ -104,6 +104,19 @@ impl OrchardSessionCache {
         Some(entry)
     }
 
+    /// Non-consuming read of the cached sighash for a session id.
+    /// Used by the Run handler to derive the canonical round_id
+    /// before calling `take()` inside the round driver. Returns
+    /// `None` if the id is unknown or expired.
+    pub async fn peek_sighash(&self, id: OrchardSessionId) -> Option<[u8; 32]> {
+        let g = self.inner.lock().await;
+        let entry = g.get(&id)?;
+        if Instant::now().duration_since(entry.created_at) >= SESSION_TTL {
+            return None;
+        }
+        Some(entry.sighash_bytes)
+    }
+
     pub async fn len(&self) -> usize {
         self.inner.lock().await.len()
     }

@@ -1099,7 +1099,7 @@ impl CoordinatorControl for ControlService {
             amount_zat: req.amount_zat,
             fee_zat: req.fee_zat,
             anchor_height: anchor_height as u32,
-            branch_id: zcash_protocol::consensus::BranchId::Nu6_1,
+            branch_id: orchard_branch_id(),
             vault_pda: vault,
             derivation_path_hash: path_hash,
             scanner: &orchard.scanner,
@@ -1144,37 +1144,70 @@ impl CoordinatorControl for ControlService {
         if req.session_id.len() != 16 {
             return Err(Status::invalid_argument("session_id must be 16 bytes"));
         }
+        if req.signing_request_pda.len() != 32 {
+            return Err(Status::invalid_argument("signing_request_pda must be 32 bytes"));
+        }
+        if req.vault.len() != 32 {
+            return Err(Status::invalid_argument("vault must be 32 bytes"));
+        }
+        if req.derivation_path_hash.len() != 32 {
+            return Err(Status::invalid_argument("derivation_path_hash must be 32 bytes"));
+        }
         let mut sid_bytes = [0u8; 16];
         sid_bytes.copy_from_slice(&req.session_id);
         let session_id = OrchardSessionId(sid_bytes);
+        let mut signing_request_pda = [0u8; 32];
+        signing_request_pda.copy_from_slice(&req.signing_request_pda);
+        let mut vault = [0u8; 32];
+        vault.copy_from_slice(&req.vault);
+        let mut path_hash = [0u8; 32];
+        path_hash.copy_from_slice(&req.derivation_path_hash);
+
+        let bitmask = req.participating_bitmask as u8;
+        let participating = bitmask_to_bools(bitmask);
+        let attempt_index = req.attempt_index as u8;
+
+        // We need round_id before the FROST round so operators sign
+        // the right session label, but it depends on the cached
+        // sighash. Peek the session to read it without removing.
+        let cached_sighash = match self.orchard_sessions.peek_sighash(session_id).await {
+            Some(s) => s,
+            None => {
+                return Ok(Response::new(RunOrchardSigningRoundResponse {
+                    success: false,
+                    round_id: Vec::new(),
+                    final_signature: Vec::new(),
+                    attestations: Vec::new(),
+                    raw_tx: Vec::new(),
+                    txid: Vec::new(),
+                    error_message: "orchard session id unknown or expired".to_string(),
+                }));
+            }
+        };
+        let round_id = crate::dispatch::compute_round_id(
+            &signing_request_pda,
+            attempt_index,
+            &participating,
+            &cached_sighash,
+            &path_hash,
+        );
 
         let inputs = OrchardSessionRunInputs {
             session_id,
-            participating_bitmask: req.participating_bitmask as u8,
+            participating_bitmask: bitmask,
             operator_endpoints: &self.operator_endpoints,
             pubkey_package: &orchard.pubkey_package,
             scanner: &orchard.scanner,
+            round_id,
+            signing_request_pda,
+            attempt_index,
         };
-        match run_orchard_signing_round_for_session(&self.orchard_sessions, inputs).await {
-            Ok(out) => {
-                // Re-derive a 32-byte round_id label for the response.
-                // The on-chain attestation phase for orchard mirrors
-                // sapling and lives in the e2e harness (Phase 6).
-                let mut round_id = [0u8; 32];
-                round_id.copy_from_slice(&out.sighash);
-                Ok(Response::new(RunOrchardSigningRoundResponse {
-                    success: true,
-                    round_id: round_id.to_vec(),
-                    final_signature: out.signature.to_vec(),
-                    attestations: Vec::new(),
-                    raw_tx: out.raw_tx,
-                    txid: out.txid.to_vec(),
-                    error_message: String::new(),
-                }))
-            }
+        let out = match run_orchard_signing_round_for_session(&self.orchard_sessions, inputs).await
+        {
+            Ok(o) => o,
             Err(e) => {
                 tracing::warn!(error = %e, "orchard FROST round failed");
-                Ok(Response::new(RunOrchardSigningRoundResponse {
+                return Ok(Response::new(RunOrchardSigningRoundResponse {
                     success: false,
                     round_id: Vec::new(),
                     final_signature: Vec::new(),
@@ -1182,9 +1215,53 @@ impl CoordinatorControl for ControlService {
                     raw_tx: Vec::new(),
                     txid: Vec::new(),
                     error_message: format!("{e:#}"),
-                }))
+                }));
             }
-        }
+        };
+
+        // I4 attestation phase — every participating operator signs
+        // the canonical complete_signing payload binding the *real*
+        // 64-byte aggregated RedPallas spend-auth signature blob.
+        // Reuses the BTC `OperatorSigning.SignAttestation` RPC since
+        // the payload shape is asset-agnostic.
+        let attestations = match self
+            .collect_orchard_attestations(
+                &signing_request_pda,
+                &vault,
+                &path_hash,
+                attempt_index,
+                bitmask,
+                &round_id,
+                &out.sighash,
+                &out.signature,
+                &participating,
+            )
+            .await
+        {
+            Ok(a) => a,
+            Err(e) => {
+                tracing::warn!(error = %e, "orchard attestation phase failed");
+                return Ok(Response::new(RunOrchardSigningRoundResponse {
+                    success: false,
+                    round_id: round_id.to_vec(),
+                    final_signature: out.signature.to_vec(),
+                    attestations: Vec::new(),
+                    raw_tx: out.raw_tx.clone(),
+                    txid: Vec::new(),
+                    error_message: format!("attestation: {e:#}"),
+                }));
+            }
+        };
+
+        Ok(Response::new(RunOrchardSigningRoundResponse {
+            success: true,
+            round_id: round_id.to_vec(),
+            final_signature: out.signature.to_vec(),
+            attestations,
+            raw_tx: out.raw_tx,
+            txid: out.txid.to_vec(),
+            error_message: String::new(),
+        }))
     }
 
     async fn broadcast_orchard_tx(
@@ -1206,7 +1283,7 @@ impl CoordinatorControl for ControlService {
 
         let txid = match zcash_primitives::transaction::Transaction::read(
             &raw_tx[..],
-            zcash_protocol::consensus::BranchId::Nu6_1,
+            orchard_branch_id(),
         ) {
             Ok(tx) => tx.txid().as_ref().to_vec(),
             Err(e) => {
@@ -1261,6 +1338,91 @@ impl ControlService {
     /// identity key the operator uses for transparent attestations
     /// signs the shielded payload bytes.
     #[allow(clippy::too_many_arguments)]
+    /// Orchard variant of `collect_sapling_attestations`. Identical
+    /// wire shape (the operator's `OperatorSigning.SignAttestation`
+    /// RPC is asset-agnostic), differs only in the I4 payload's
+    /// `sighash_kind` (OrchardSpendAuth=6) and `signature_format`
+    /// (RedPallas64=4).
+    async fn collect_orchard_attestations(
+        &self,
+        signing_request_pda: &[u8; 32],
+        vault: &[u8; 32],
+        derivation_path_hash: &[u8; 32],
+        attempt_index: u8,
+        participating_bitmask: u8,
+        round_id: &[u8; 32],
+        sighash_to_sign: &[u8; 32],
+        final_signature: &[u8; 64],
+        participating: &[bool; 7],
+    ) -> Result<Vec<OperatorAttestation>, anyhow::Error> {
+        use anyhow::{anyhow, Context};
+        use crate::dispatch::proto;
+        use proto::operator_signing_client::OperatorSigningClient;
+        use proto::{RoundId as BtcRoundId, SignAttestationRequest as BtcSignAttestationRequest};
+        use tonic::transport::Channel;
+
+        let mut signature_blob = [0u8; 80];
+        signature_blob[..64].copy_from_slice(final_signature);
+        let mut attestations = Vec::new();
+        for (slot, endpoint) in self.operator_endpoints.iter().enumerate() {
+            if !participating[slot] {
+                continue;
+            }
+            let url = if endpoint.starts_with("http") {
+                endpoint.clone()
+            } else {
+                format!("http://{endpoint}")
+            };
+            let channel = Channel::from_shared(url.clone())
+                .with_context(|| format!("invalid uri operator {slot}: {url}"))?
+                .connect()
+                .await
+                .with_context(|| format!("connect operator {slot} ({url})"))?;
+            let mut client = OperatorSigningClient::new(channel);
+            let resp = client
+                .sign_attestation(BtcSignAttestationRequest {
+                    round_id: Some(BtcRoundId {
+                        bytes: round_id.to_vec(),
+                    }),
+                    signing_request_pda: signing_request_pda.to_vec(),
+                    vault: vault.to_vec(),
+                    tenant: self.tenant_program_id.to_vec(),
+                    derivation_path_hash: derivation_path_hash.to_vec(),
+                    sighash_kind: 6, // OrchardSpendAuth = 6 (state/types.rs)
+                    sighash_to_sign: sighash_to_sign.to_vec(),
+                    // RedPallas64 = 4 on-chain.
+                    signature_format: 4,
+                    attempt_index: attempt_index as u32,
+                    participating_bitmask: participating_bitmask as u32,
+                    is_rotation_drain: false,
+                    destination_address_hash: vec![0u8; 32],
+                    signature_blob: signature_blob.to_vec(),
+                    signature_len: 64,
+                })
+                .await
+                .with_context(|| format!("sign_attestation operator {slot}"))?
+                .into_inner();
+            if !resp.accepted {
+                return Err(anyhow!(
+                    "operator {slot} rejected sign_attestation: {}",
+                    resp.error_message
+                ));
+            }
+            if resp.attestation_signature.len() != 64 {
+                return Err(anyhow!(
+                    "operator {slot} attestation_signature wrong length: {}",
+                    resp.attestation_signature.len()
+                ));
+            }
+            attestations.push(OperatorAttestation {
+                participant_index: resp.participant_index,
+                ed25519_signature: resp.attestation_signature,
+                identity_pubkey: resp.operator_identity_pubkey,
+            });
+        }
+        Ok(attestations)
+    }
+
     async fn collect_sapling_attestations(
         &self,
         signing_request_pda: &[u8; 32],
@@ -1392,6 +1554,35 @@ fn encode_orchard_bech32m(network: &str, raw43: &[u8; 43]) -> Result<String, Str
     };
     let hrp = bech32::Hrp::parse(hrp_str).map_err(|e| format!("hrp parse: {e}"))?;
     bech32::encode::<bech32::Bech32m>(hrp, raw43).map_err(|e| format!("bech32m encode: {e}"))
+}
+
+/// Resolve the Orchard consensus branch id from environment.
+///
+///   - `CAUSEWAY_ORCHARD_BRANCH_ID=nu6` (regtest pre-NU6.1 / mainnet
+///     before NU6.1 activation) → `BranchId::Nu6`
+///   - `CAUSEWAY_ORCHARD_BRANCH_ID=nu6_1` (mainnet after Apr 2025) →
+///     `BranchId::Nu6_1`
+///   - unset → `Nu6_1` (mainnet default)
+///
+/// Sapling uses `Nu6_1` hardcoded because Sapling deployments are
+/// mainnet-only today; Orchard's regtest stack runs at the pre-NU6.1
+/// chaintip, so the orchard handlers need to be tunable.
+fn orchard_branch_id() -> zcash_protocol::consensus::BranchId {
+    match std::env::var("CAUSEWAY_ORCHARD_BRANCH_ID")
+        .ok()
+        .as_deref()
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("nu6") => zcash_protocol::consensus::BranchId::Nu6,
+        Some("nu6_1") | Some("nu61") | None => zcash_protocol::consensus::BranchId::Nu6_1,
+        Some(other) => {
+            tracing::warn!(
+                "unknown CAUSEWAY_ORCHARD_BRANCH_ID '{other}'; defaulting to Nu6_1"
+            );
+            zcash_protocol::consensus::BranchId::Nu6_1
+        }
+    }
 }
 
 fn bitmask_to_bools(byte: u8) -> [bool; 7] {

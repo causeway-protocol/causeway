@@ -120,6 +120,10 @@ pub async fn build_threshold_signed_orchard_spend(
 
     // ---- Pull α from PCZT, drive FROST round ----
     let alpha_bytes = extract_alpha_bytes(&pczt, spend_action_index)?;
+    // Single-shot path (used by Rust e2e + BuildAndSignOrchardSpend
+    // RPC). No on-chain SigningRequest PDA exists here, so we use
+    // sighash as the round-id label — operators don't validate it
+    // against on-chain state in this flow.
     let mut round_id = [0u8; 32];
     round_id.copy_from_slice(&sighash_bytes);
     let round_outcome = run_orchard_round(OrchardRoundInputs {
@@ -129,6 +133,8 @@ pub async fn build_threshold_signed_orchard_spend(
         participating_bitmask: 0b001_1111,
         pubkey_package: inputs.pubkey_package,
         alpha_bytes,
+        signing_request_pda: [0u8; 32],
+        attempt_index: 0,
     })
     .await
     .context("run_orchard_round")?;
@@ -239,6 +245,18 @@ pub struct OrchardSessionRunInputs<'a> {
     /// blocks; if the scanner has moved beyond that window we must
     /// refuse rather than emit a transaction that consensus rejects.
     pub scanner: &'a OrchardScannerHandle,
+    /// Canonical round_id (SHA-256 of `(pda, attempt, participating,
+    /// sighash, path_hash)`). The on-chain `complete_signing` re-
+    /// derives this and rejects attestations that don't match, so
+    /// the coordinator MUST pass the same value the caller will
+    /// compute on Solana.
+    pub round_id: [u8; 32],
+    /// 32-byte SigningRequest PDA. Forwarded to operators so they can
+    /// de-duplicate concurrent rounds on the same target.
+    pub signing_request_pda: [u8; 32],
+    /// FROST retry attempt index. Operators bind this into both the
+    /// round-1 dedupe key and the I4 attestation payload.
+    pub attempt_index: u8,
 }
 
 pub struct OrchardSessionRunOutput {
@@ -263,15 +281,15 @@ pub async fn run_signing_round_for_session(
     let sighash_bytes = session.sighash_bytes;
     let spend_action_index = session.spend_action_index;
 
-    let mut round_id = [0u8; 32];
-    round_id.copy_from_slice(&sighash_bytes);
     let round_outcome = run_orchard_round(OrchardRoundInputs {
-        round_id,
+        round_id: inputs.round_id,
         sighash_to_sign: sighash_bytes,
         operator_endpoints: inputs.operator_endpoints,
         participating_bitmask: inputs.participating_bitmask,
         pubkey_package: inputs.pubkey_package,
         alpha_bytes: session.alpha_bytes,
+        signing_request_pda: inputs.signing_request_pda,
+        attempt_index: inputs.attempt_index,
     })
     .await
     .context("run_orchard_round (session)")?;

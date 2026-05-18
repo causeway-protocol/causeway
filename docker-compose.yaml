@@ -418,7 +418,15 @@ services:
       CAUSEWAY_SAPLING_VAULT_FVK_PATH: /var/causeway/sapling-vault-fvk.json
       CAUSEWAY_ORCHARD_PUBLIC_KEY_PATH: /var/causeway/orchard-public-key-package.hex
       CAUSEWAY_ORCHARD_VAULT_FVK_PATH: /var/causeway/orchard-vault-fvk.json
+      # Sapling stays on zec.rocks mainnet; Orchard scanner runs
+      # against the local regtest lightwalletd until the mainnet
+      # orchard bootstrap + backfill ships.
       CAUSEWAY_LIGHTWALLETD_URL: https://zec.rocks:443
+      CAUSEWAY_ORCHARD_LIGHTWALLETD_URL: http://lightwalletd:9067
+      # Orchard regtest stack is on NU6 (chaintip c8e71055), not the
+      # post-Apr-2025 NU6.1 mainnet activation. Mainnet deployments
+      # leave this unset to default to Nu6_1.
+      CAUSEWAY_ORCHARD_BRANCH_ID: nu6
       CAUSEWAY_SAPLING_SCANNER_START_HEIGHT: "3337180"
       CAUSEWAY_COORDINATOR_DB: postgres://causeway:causeway_dev@postgres:5432/causeway_coordinator
       RUST_LOG: info,causeway_coordinator=debug
@@ -463,7 +471,15 @@ services:
       CAUSEWAY_SAPLING_VAULT_FVK_PATH: /var/causeway/sapling-vault-fvk.json
       CAUSEWAY_ORCHARD_PUBLIC_KEY_PATH: /var/causeway/orchard-public-key-package.hex
       CAUSEWAY_ORCHARD_VAULT_FVK_PATH: /var/causeway/orchard-vault-fvk.json
+      # Sapling stays on zec.rocks mainnet; Orchard scanner runs
+      # against the local regtest lightwalletd until the mainnet
+      # orchard bootstrap + backfill ships.
       CAUSEWAY_LIGHTWALLETD_URL: https://zec.rocks:443
+      CAUSEWAY_ORCHARD_LIGHTWALLETD_URL: http://lightwalletd:9067
+      # Orchard regtest stack is on NU6 (chaintip c8e71055), not the
+      # post-Apr-2025 NU6.1 mainnet activation. Mainnet deployments
+      # leave this unset to default to Nu6_1.
+      CAUSEWAY_ORCHARD_BRANCH_ID: nu6
       CAUSEWAY_SAPLING_SCANNER_START_HEIGHT: "3337180"
       CAUSEWAY_COORDINATOR_DB: postgres://causeway:causeway_dev@postgres:5432/causeway_coordinator
       RUST_LOG: info,causeway_coordinator=debug
