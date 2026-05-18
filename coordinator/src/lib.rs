@@ -9,6 +9,7 @@ pub mod ecdsa_recovery;
 pub mod ecdsa_triples;
 pub mod ecdsa_wire;
 pub mod ed25519_ix;
+pub mod health;
 pub mod heartbeat;
 pub mod observer;
 pub mod operator_client;
